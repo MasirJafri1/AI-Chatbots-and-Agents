@@ -1,0 +1,24 @@
+# Local secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.streamlit/secrets.toml
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+# Local and generated data
+*.log
+*.sqlite-wal
+*.sqlite-shm
+*-wal
+*-shm
+agents/langgraph-chatbot/chatbot
+.DS_Store
+.idea/

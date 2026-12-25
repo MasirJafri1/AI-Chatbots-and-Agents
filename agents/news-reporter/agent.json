@@ -1,0 +1,5 @@
+{
+  "name": "News reporter",
+  "description": "CrewAI researcher and writer workflow",
+  "entrypoint": "crew.py"
+}

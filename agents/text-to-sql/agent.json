@@ -1,0 +1,5 @@
+{
+  "name": "Text to SQL",
+  "description": "Natural-language SQLite demonstration",
+  "entrypoint": "app.py"
+}

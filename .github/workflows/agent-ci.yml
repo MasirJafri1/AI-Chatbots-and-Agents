@@ -1,0 +1,86 @@
+name: Agent validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      agents: ${{ steps.matrix.outputs.agents }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Select changed agents
+        id: matrix
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          agents=$(python scripts/agents.py matrix --base "$BASE_SHA")
+          printf 'agents=%s\n' "$agents" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: detect
+    if: needs.detect.outputs.agents != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        agent: ${{ fromJSON(needs.detect.outputs.agents) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate agent structure and syntax
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: python scripts/agents.py check "$AGENT"
+      - name: Run offline tests when present
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: |
+          cd "agents/$AGENT"
+          if compgen -G 'tests/test_*.py' > /dev/null; then
+            python -m venv .venv
+            .venv/bin/python -m pip install -r requirements.txt
+            .venv/bin/python -m unittest discover -s tests -v
+          else
+            echo "Legacy agent: structure/syntax validation only."
+          fi
+
+  gate:
+    name: Agent CI
+    needs: [detect, validate]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful checks
+        env:
+          DETECT: ${{ needs.detect.result }}
+          VALIDATE: ${{ needs.validate.result }}
+        run: |
+          test "$DETECT" = success
+          case "$VALIDATE" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac

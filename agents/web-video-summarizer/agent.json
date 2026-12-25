@@ -1,0 +1,5 @@
+{
+  "name": "Web and video summarizer",
+  "description": "Summarize webpages and video transcripts",
+  "entrypoint": "app.py"
+}

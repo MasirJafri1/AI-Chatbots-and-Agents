@@ -1,0 +1,6 @@
+streamlit
+agno
+arxiv
+pypdf
+python-dotenv
+groq

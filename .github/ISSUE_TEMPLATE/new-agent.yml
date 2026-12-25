@@ -1,0 +1,29 @@
+name: New agent proposal
+description: Propose a distinct standalone agent
+title: "[Agent] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and use case
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Proposed approach, dependencies, providers and expected costs
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria and offline test plan
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked existing projects and issues for duplicates.
+          required: true

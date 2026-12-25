@@ -1,0 +1,16 @@
+name: Improvement or documentation
+description: Propose an enhancement to an existing agent or repo tooling
+title: "[Improvement] "
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Affected agent and problem
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change and acceptance criteria
+    validations:
+      required: true

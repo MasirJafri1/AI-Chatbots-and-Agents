@@ -1,0 +1,5 @@
+{
+  "name": "LangGraph chatbot",
+  "description": "Stateful conversations with SQLite checkpoints",
+  "entrypoint": "streamlit_frontend.py"
+}
