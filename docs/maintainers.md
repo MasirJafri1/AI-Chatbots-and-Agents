@@ -6,13 +6,16 @@ Labels are maintained in [`.github/labels.json`](../.github/labels.json). The **
 
 | Category | Labels |
 | --- | --- |
-| Issue type | bug, enhancement, documentation, new agent, testing, refactor, dependencies, security, performance, infrastructure, ui/ux |
-| Difficulty | difficulty: beginner, difficulty: intermediate, difficulty: advanced, good first issue |
-| Priority | priority: high, priority: medium, priority: low |
-| Workflow | needs triage, needs verification, approved, assigned, in progress, needs review, blocked |
-| Program | ecwoc (apply only according to official program rules) |
+| Starter tasks | good first issue, help wanted |
+| Contribution type | bug, enhancement, documentation, new agent, testing, refactor, dependencies, security |
+| Triage | needs triage, question, duplicate, invalid, wontfix |
+| ECWoC 2027 | ECWoC27, ECWoC27-L1, ECWoC27-L2, ECWoC27-L3 |
 
-Issue forms add the relevant issue-type label and `needs triage`. Maintainers classify priority and difficulty after checking scope; remove `needs triage` when the issue is reviewed. Only assign after scope is approved; confirm assignment in the issue and move the status as work progresses. Use GitHub's assignee field alongside these status labels. Do not promise ECWOC points unless the program rules specify them. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
+Keep labels simple. For each approved task, select a relevant issue-type label; add `good first issue` only when a beginner can reasonably complete the task. Use `help wanted` for work open to community contributors, and the native assignee field once assigned.
+
+The proposed year-specific ECWoC labels follow a naming pattern observed in the previous edition, not a verified 2027 scoring contract. Confirm the exact event labels and scoring rules with the official organizers before using them for tracking or assigning points. Do not automatically label contributions as ECWoC-eligible: confirm program acceptance, timing and scope first. Once confirmed, use the official event label and a single difficulty label per eligible task or PR as required by the event.
+
+Issue forms add the relevant issue-type label and `needs triage` automatically. Remove `needs triage` after classification. Confirm scope before assigning an issue. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
 
 Review proposals for distinct use cases, scope, licensing, dependency cost and reproducibility. Close duplicates with a link to the existing issue. Keep a backlog of independent agents and targeted bug fixes.
 

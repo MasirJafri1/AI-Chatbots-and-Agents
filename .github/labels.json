@@ -20,24 +20,9 @@
     "description": "Dependency changes or compatibility issues"
   },
   {
-    "name": "performance",
-    "color": "fbca04",
-    "description": "Latency, memory, cost, or resource improvements"
-  },
-  {
     "name": "security",
     "color": "b60205",
     "description": "Non-sensitive security hardening or remediation"
-  },
-  {
-    "name": "infrastructure",
-    "color": "0052cc",
-    "description": "CI, automation, repository tooling, or deployment"
-  },
-  {
-    "name": "ui/ux",
-    "color": "d4c5f9",
-    "description": "User interface or usability improvements"
   },
   {
     "name": "needs triage",
@@ -45,68 +30,23 @@
     "description": "Awaiting maintainer classification"
   },
   {
-    "name": "needs verification",
-    "color": "fef2c0",
-    "description": "Requires reproduction or evidence"
-  },
-  {
-    "name": "approved",
-    "color": "0e8a16",
-    "description": "Scope accepted by a maintainer"
-  },
-  {
-    "name": "assigned",
-    "color": "1d76db",
-    "description": "An approved contributor is assigned"
-  },
-  {
-    "name": "in progress",
-    "color": "006b75",
-    "description": "Implementation is underway"
-  },
-  {
-    "name": "needs review",
-    "color": "5319e7",
-    "description": "Ready for maintainer review"
-  },
-  {
-    "name": "blocked",
-    "color": "b60205",
-    "description": "Cannot progress until a dependency or decision is resolved"
-  },
-  {
-    "name": "difficulty: beginner",
-    "color": "c2e0c6",
-    "description": "Suitable for a first-time contributor"
-  },
-  {
-    "name": "difficulty: intermediate",
-    "color": "fbca04",
-    "description": "Requires some domain or project experience"
-  },
-  {
-    "name": "difficulty: advanced",
-    "color": "d93f0b",
-    "description": "Requires substantial technical experience"
-  },
-  {
-    "name": "priority: high",
-    "color": "b60205",
-    "description": "High priority for maintainers"
-  },
-  {
-    "name": "priority: medium",
-    "color": "fbca04",
-    "description": "Normal priority"
-  },
-  {
-    "name": "priority: low",
-    "color": "c2e0c6",
-    "description": "Lower priority or optional improvement"
-  },
-  {
-    "name": "ecwoc",
+    "name": "ECWoC27",
     "color": "6f42c1",
-    "description": "ECWOC-related issue; apply per official program rules"
+    "description": "ECWoC 2027 eligible issues and PRs; confirm eligibility with event rules"
+  },
+  {
+    "name": "ECWoC27-L1",
+    "color": "c2e0c6",
+    "description": "Beginner difficulty (provisional ECWoC label; confirm official naming)"
+  },
+  {
+    "name": "ECWoC27-L2",
+    "color": "fbca04",
+    "description": "Intermediate difficulty (provisional ECWoC label; confirm official naming)"
+  },
+  {
+    "name": "ECWoC27-L3",
+    "color": "d93f0b",
+    "description": "Advanced difficulty (provisional ECWoC label; confirm official naming)"
   }
 ]
