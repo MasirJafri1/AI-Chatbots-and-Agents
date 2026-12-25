@@ -1,0 +1,24 @@
+name: Documentation
+description: Report missing, outdated or unclear documentation
+title: "[Docs] "
+labels: ["documentation", "needs triage"]
+body:
+  - type: input
+    id: path
+    attributes:
+      label: Agent or documentation path
+      placeholder: agents/my-agent/README.md
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is missing, incorrect, or confusing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested change and acceptance criteria
+    validations:
+      required: true

@@ -2,7 +2,17 @@
 
 ## Issue triage
 
-Suggested labels: good first issue, help wanted, new agent, bug, enhancement, documentation, testing, security, needs verification, blocked, and ecwoc (only if authorized by program rules). Use difficulty labels if the event specifies them; do not make unsupported points promises. Confirm assignments in the issue and avoid allocating the same implementation to multiple people.
+Labels are maintained in [`.github/labels.json`](../.github/labels.json). The **Sync repository labels** workflow creates and updates these labels after a change is merged into main; it can also be run manually from the Actions tab. It does not delete or overwrite labels outside that file. Existing GitHub default labels are retained.
+
+| Category | Labels |
+| --- | --- |
+| Issue type | bug, enhancement, documentation, new agent, testing, refactor, dependencies, security, performance, infrastructure, ui/ux |
+| Difficulty | difficulty: beginner, difficulty: intermediate, difficulty: advanced, good first issue |
+| Priority | priority: high, priority: medium, priority: low |
+| Workflow | needs triage, needs verification, approved, assigned, in progress, needs review, blocked |
+| Program | ecwoc (apply only according to official program rules) |
+
+Issue forms add the relevant issue-type label and `needs triage`. Maintainers classify priority and difficulty after checking scope; remove `needs triage` when the issue is reviewed. Only assign after scope is approved; confirm assignment in the issue and move the status as work progresses. Use GitHub's assignee field alongside these status labels. Do not promise ECWOC points unless the program rules specify them. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
 
 Review proposals for distinct use cases, scope, licensing, dependency cost and reproducibility. Close duplicates with a link to the existing issue. Keep a backlog of independent agents and targeted bug fixes.
 

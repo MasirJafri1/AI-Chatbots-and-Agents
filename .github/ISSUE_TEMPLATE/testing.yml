@@ -1,0 +1,24 @@
+name: Testing or test coverage
+description: Propose offline tests for existing behavior or regressions
+title: "[Test] "
+labels: ["testing", "needs triage"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent slug or repository component
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Behavior or edge case to test
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Offline test plan and expected results
+      description: Use mocks or synthetic fixtures. Do not include secrets or personal data.
+    validations:
+      required: true
