@@ -1,0 +1,5 @@
+{
+  "name": "Data analysis agent",
+  "description": "CSV exploration with Chainlit and Gemini",
+  "entrypoint": "app.py"
+}

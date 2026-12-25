@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible issue in an existing agent
+title: "[Bug] "
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent slug
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (without private data)
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected versus actual behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Python version, model/provider version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or screenshots

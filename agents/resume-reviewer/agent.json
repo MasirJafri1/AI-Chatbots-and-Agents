@@ -1,0 +1,5 @@
+{
+  "name": "Resume reviewer API",
+  "description": "FastAPI, MongoDB and Redis background resume reviews",
+  "entrypoint": "app/main.py"
+}

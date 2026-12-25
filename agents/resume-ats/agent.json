@@ -1,0 +1,5 @@
+{
+  "name": "Resume ATS analyzer",
+  "description": "Resume and job-description analysis",
+  "entrypoint": "app.py"
+}

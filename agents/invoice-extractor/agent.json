@@ -1,0 +1,5 @@
+{
+  "name": "Multilingual invoice extractor",
+  "description": "Vision-based invoice extraction",
+  "entrypoint": "app.py"
+}

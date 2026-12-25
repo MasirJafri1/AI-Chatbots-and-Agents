@@ -1,0 +1,5 @@
+{
+  "name": "MultiPDF chat",
+  "description": "Document Q&A with LangChain and FAISS",
+  "entrypoint": "app.py"
+}

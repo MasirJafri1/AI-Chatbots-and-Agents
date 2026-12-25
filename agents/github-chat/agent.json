@@ -1,0 +1,5 @@
+{
+  "name": "GitHub repository chat",
+  "description": "Repository Q&A using Embedchain and Groq",
+  "entrypoint": "app.py"
+}

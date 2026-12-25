@@ -1,0 +1,1 @@
+# Add only this agent's direct runtime and test dependencies.
