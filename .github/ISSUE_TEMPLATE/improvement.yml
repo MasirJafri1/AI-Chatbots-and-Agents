@@ -1,6 +1,7 @@
-name: Improvement or documentation
-description: Propose an enhancement to an existing agent or repo tooling
+name: Feature or improvement
+description: Propose an improvement to an existing agent or repository tooling
 title: "[Improvement] "
+labels: ["enhancement","needs triage"]
 body:
   - type: textarea
     id: scope

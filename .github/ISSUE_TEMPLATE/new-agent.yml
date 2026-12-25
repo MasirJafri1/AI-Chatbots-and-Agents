@@ -1,6 +1,7 @@
 name: New agent proposal
 description: Propose a distinct standalone agent
 title: "[Agent] "
+labels: ["new agent","enhancement","needs triage"]
 body:
   - type: textarea
     id: problem

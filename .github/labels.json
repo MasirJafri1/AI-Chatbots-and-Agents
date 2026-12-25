@@ -1,0 +1,52 @@
+[
+  {
+    "name": "new agent",
+    "color": "5319e7",
+    "description": "Proposal or implementation of a standalone agent"
+  },
+  {
+    "name": "testing",
+    "color": "0e8a16",
+    "description": "Offline tests, coverage, or test infrastructure"
+  },
+  {
+    "name": "refactor",
+    "color": "1d76db",
+    "description": "Internal improvements without behavior changes"
+  },
+  {
+    "name": "dependencies",
+    "color": "0366d6",
+    "description": "Dependency changes or compatibility issues"
+  },
+  {
+    "name": "security",
+    "color": "b60205",
+    "description": "Non-sensitive security hardening or remediation"
+  },
+  {
+    "name": "needs triage",
+    "color": "fbca04",
+    "description": "Awaiting maintainer classification"
+  },
+  {
+    "name": "ECWoC27",
+    "color": "6f42c1",
+    "description": "ECWoC 2027 eligible issues and PRs; confirm eligibility with event rules"
+  },
+  {
+    "name": "ECWoC27-L1",
+    "color": "c2e0c6",
+    "description": "Beginner difficulty (provisional ECWoC label; confirm official naming)"
+  },
+  {
+    "name": "ECWoC27-L2",
+    "color": "fbca04",
+    "description": "Intermediate difficulty (provisional ECWoC label; confirm official naming)"
+  },
+  {
+    "name": "ECWoC27-L3",
+    "color": "d93f0b",
+    "description": "Advanced difficulty (provisional ECWoC label; confirm official naming)"
+  }
+]

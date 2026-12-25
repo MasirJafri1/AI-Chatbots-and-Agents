@@ -1,0 +1,19 @@
+name: Question or setup help
+description: Ask for project-specific help with setup, usage or contributing
+title: "[Question] "
+labels: ["question", "needs triage"]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent slug or repository area
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question and what you already tried
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment or sanitized output (if relevant)
