@@ -26,4 +26,4 @@ For Copilot, select Automatically request Copilot code review in a branch rulese
 - Audit unpinned requirements and current model IDs; document tested Python/dependency versions.
 - Verify that legacy SQLite checkpoint artifacts contain no private content; remove from tracking (and address history if needed) after owner review. The sample student.db is retained for the SQL demo.
 - Constrain model-generated SQL to read-only queries before real database use.
-- Confirm the intended repository license; GitHub visibility alone is not an open-source license. Add the owner-approved LICENSE and update project documentation before accepting external code.
+- Verify contributed material is compatible with the repository's MIT license and respect any third-party licensing and attribution requirements.
