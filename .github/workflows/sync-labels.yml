@@ -35,3 +35,13 @@ jobs:
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force
           done
+      - name: Backfill ECWoC tag on existing open starter issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh issue list --state open --label "good first issue" --limit 1000 --json number --jq '.[].number' |
+          while read -r number; do
+            gh issue edit "$number" --add-label "woc-2027"
+          done

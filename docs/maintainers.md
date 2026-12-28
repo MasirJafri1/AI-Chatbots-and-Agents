@@ -9,11 +9,11 @@ Labels are maintained in [`.github/labels.json`](../.github/labels.json). The **
 | Starter tasks | good first issue, help wanted |
 | Contribution type | bug, enhancement, documentation, new agent, testing, refactor, dependencies, security |
 | Triage | needs triage, question, duplicate, invalid, wontfix |
-| ECWoC 2027 | ECWoC27, ECWoC27-L1, ECWoC27-L2, ECWoC27-L3 |
+| ECWoC 2027 | `woc-2027` |
 
 Keep labels simple. For each approved task, select a relevant issue-type label; add `good first issue` only when a beginner can reasonably complete the task. Use `help wanted` for work open to community contributors, and the native assignee field once assigned.
 
-The proposed year-specific ECWoC labels follow a naming pattern observed in the previous edition, not a verified 2027 scoring contract. Confirm the exact event labels and scoring rules with the official organizers before using them for tracking or assigning points. Do not automatically label contributions as ECWoC-eligible: confirm program acceptance, timing and scope first. Once confirmed, use the official event label and a single difficulty label per eligible task or PR as required by the event.
+The ECWoC maintainer checklist requires the exact label `woc-2027` on starter issues. When a maintainer applies `good first issue`, the Tag ECWoC starter issues workflow applies `woc-2027` automatically. The label-sync workflow also backfills existing open starter issues. Do not label arbitrary submissions or promise points. Earlier provisional labels (ECWoC27/L1/L2/L3) are not managed or required; existing labels are preserved but should not be used for scoring unless the organizers confirm them. Disable the starter-label workflow after the event ends.
 
 Issue forms add the relevant issue-type label and `needs triage` automatically. Remove `needs triage` after classification. Confirm scope before assigning an issue. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
 
@@ -40,7 +40,7 @@ For AI review, use [CodeRabbit for public repositories](https://www.coderabbit.a
 - Ready PRs are automatically requested from the CODEOWNERS owner (except the owner’s own PRs). Keep the current human approval and Agent CI rule. For your own maintenance PRs, use the documented PR-only admin bypass only after checks pass.
 - A closed unmerged PR may be declined, withdrawn or superseded; do not count it as rejected without an explicit decision.
 
-See [solo-maintainer dashboard and merge checklist](solo-maintainer.md).
+See [solo-maintainer dashboard and merge checklist](solo-maintainer.md), including the proposed mentor review-slot process.
 
 ## Existing technical debt
 

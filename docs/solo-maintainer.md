@@ -22,7 +22,24 @@ The repository's **Maintainer report** Actions workflow gives an automatic daily
 2. If duplicate, link the canonical issue, apply duplicate, and close as not planned if appropriate. If spam, reject or report it only after confirming. If legitimate, remove false-positive labels.
 3. If accepted, add accepted plus the relevant type and difficulty if appropriate; assign the chosen contributor and specify acceptance criteria. Do not assign multiple people to the same task unless intentionally collaborating.
 4. If declined, explain briefly and respectfully, label rejected, and close as not planned. Never use rejection labels for a user who withdraws voluntarily.
-5. Use provisional ECWoC tags only according to confirmed program guidance. Do not promise points for merely opening an issue.
+5. Apply the exact ECWoC label `woc-2027` to starter issues (automatically added when `good first issue` is applied). Confirm the relevant event scope and contribution period before assignment. Do not promise points for merely opening an issue.
+
+## ECWoC maintainer checklist
+
+- [ ] Verify open starter issues carry `woc-2027` and `good first issue`.
+- [ ] Check that a new contributor can follow CONTRIBUTING.md on a fresh machine.
+- [ ] Coordinate review windows with assigned mentors before contributions open.
+
+## Mentor PR review coordination
+
+Proposed review windows (IST; confirm with mentors before publishing):
+
+| Window | Proposed time | Owner |
+| --- | --- | --- |
+| Midday triage and PR review | 12:30–13:00 | Masir / mentor (to confirm) |
+| Evening PR review | 20:00–20:30 | Masir / mentor (to confirm) |
+
+Collect mentor GitHub handles, time zones, availability, and preferred review focus. Agree on review coverage and backup before announcing slots. In GitHub Projects, move PRs to In review and request the available mentor's review; link the related issue. Mentors who lack repository review permissions can comment; only grant the minimum access needed, and do not grant admin access. Masir retains final merge control. Review slots are proposed, not confirmed appointments.
 
 ## Accepting new agents
 
