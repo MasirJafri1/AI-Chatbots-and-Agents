@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+inheritance: false
+tone_instructions: >-
+  Use very simple, friendly English for first-time contributors.
+  For each important issue, leave one short inline comment: what is wrong
+  and why it matters. No code, patches, fixes, jargon or praise.
+  Let contributors solve it.
+reviews:
+  profile: quiet
+  request_changes_workflow: false
+  high_level_summary: false
+  high_level_summary_in_walkthrough: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  review_status: false
+  review_info: false
+  review_details: false
+  in_progress_fortune: false
+  poem: false
+  enable_prompt_for_ai_agents: false
+  auto_review:
+    enabled: true
+    auto_incremental_review: false
+    drafts: false
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  path_instructions:
+    - path: "**/*"
+      instructions: >
+        Comment directly on the affected lines. Report only real bugs,
+        security problems, broken functionality or missing requirements
+        that prevent the contribution from working. Skip style, naming,
+        formatting, optional improvements and speculative concerns.
+        Use at most two short sentences per issue in simple English.
+        Explain what is wrong and why it matters, without writing replacement
+        code, suggestion blocks, patches, or step-by-step fixes.
+        Do not repeat an issue in multiple comments.
+    - path: "agents/**"
+      instructions: >
+        Review the changed agent independently. Flag broken dependencies,
+        missing setup or environment instructions, exposed secrets, unsafe
+        actions, unhandled provider errors and cross-agent imports when
+        they cause a real problem. New agent logic needs meaningful offline
+        tests using fake or mocked providers. Keep feedback short and
+        beginner-friendly; do not supply fixes.
+    - path: "agents/**/tests/**"
+      instructions: >
+        Flag tests that do not verify real behavior, lack essential failure
+        coverage, or require secrets, paid services or live network calls.
+        Explain the issue simply without generating tests or code.
+    - path: ".github/workflows/**"
+      instructions: >
+        Flag unsafe permissions, fork safety problems, injection risks and
+        broken Agent CI checks. Never execute contributor code in privileged
+        workflows. Explain serious issues briefly without proposing patches.

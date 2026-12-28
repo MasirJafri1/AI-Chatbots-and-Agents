@@ -30,23 +30,28 @@
     "description": "Awaiting maintainer classification"
   },
   {
-    "name": "ECWoC27",
-    "color": "6f42c1",
-    "description": "ECWoC 2027 eligible issues and PRs; confirm eligibility with event rules"
+    "name": "possible duplicate",
+    "color": "cfd3d7",
+    "description": "Automated similarity signal; maintainer verifies before closing"
   },
   {
-    "name": "ECWoC27-L1",
-    "color": "c2e0c6",
-    "description": "Beginner difficulty (provisional ECWoC label; confirm official naming)"
-  },
-  {
-    "name": "ECWoC27-L2",
-    "color": "fbca04",
-    "description": "Intermediate difficulty (provisional ECWoC label; confirm official naming)"
-  },
-  {
-    "name": "ECWoC27-L3",
+    "name": "possible spam",
     "color": "d93f0b",
-    "description": "Advanced difficulty (provisional ECWoC label; confirm official naming)"
+    "description": "Automated intake signal requiring human verification"
+  },
+  {
+    "name": "accepted",
+    "color": "0e8a16",
+    "description": "Maintainer accepted the proposed scope or contribution"
+  },
+  {
+    "name": "rejected",
+    "color": "b60205",
+    "description": "Maintainer explicitly declined the proposal or contribution"
+  },
+  {
+    "name": "woc-2027",
+    "color": "6f42c1",
+    "description": "Official ECWoC 2027 starter-issue tag from maintainer checklist"
   }
 ]

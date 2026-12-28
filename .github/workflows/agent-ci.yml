@@ -47,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -54,7 +55,8 @@ jobs:
       - name: Validate agent structure and syntax
         env:
           AGENT: ${{ matrix.agent }}
-        run: python scripts/agents.py check "$AGENT"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+        run: python scripts/agents.py check "$AGENT" --base "$BASE_SHA"
       - name: Run offline tests when present
         env:
           AGENT: ${{ matrix.agent }}
@@ -63,7 +65,8 @@ jobs:
           if compgen -G 'tests/test_*.py' > /dev/null; then
             python -m venv .venv
             .venv/bin/python -m pip install -r requirements.txt
-            .venv/bin/python -m unittest discover -s tests -v
+            .venv/bin/python -m pip check
+            .venv/bin/python ../../scripts/run_agent_tests.py
           else
             echo "Legacy agent: structure/syntax validation only."
           fi

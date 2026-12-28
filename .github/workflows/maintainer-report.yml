@@ -1,0 +1,66 @@
+name: Maintainer report
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+permissions:
+  issues: read
+  pull-requests: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const allIssues = (await github.paginate(github.rest.issues.listForRepo,
+              {owner,repo,state:"all",per_page:100})).filter(i => !i.pull_request);
+            const prs = await github.paginate(github.rest.pulls.list,
+              {owner,repo,state:"all",per_page:100});
+            const has = (item,label) => (item.labels || []).some(l => l.name === label);
+            const openIssues = allIssues.filter(i => i.state === "open");
+            const openPRs = prs.filter(i => i.state === "open");
+            const merged = prs.filter(i => i.merged_at);
+            const closedUnmerged = prs.filter(i => i.state === "closed" && !i.merged_at);
+            const esc = s => String(s || "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+            const row = i => [
+              {data:"#" + i.number},
+              {data:esc(i.title)},
+              {data:esc((i.labels || []).map(l => l.name).join(", "))},
+              {data:esc(i.assignee?.login || (i.assignees || []).map(u => u.login).join(", ") || "Unassigned")}
+            ];
+            const header = ["Item","Title","Labels","Assignee"].map(data => ({data,header:true}));
+            const sections = [
+              ["Triage queue",openIssues.filter(i => has(i,"needs triage"))],
+              ["Potential duplicates",openIssues.filter(i => has(i,"possible duplicate"))],
+              ["Potential spam",openIssues.filter(i => has(i,"possible spam"))],
+              ["Open issues",openIssues],
+              ["Open PRs",openPRs],
+              ["Merged PRs (recent)",merged],
+              ["Closed unmerged PRs (recent)",closedUnmerged],
+              ["Explicitly rejected (recent)",[...allIssues,...prs].filter(i => has(i,"rejected"))]
+            ];
+            const s = core.summary.addHeading("Maintainer overview",1)
+              .addRaw("Generated from GitHub issue and pull request records. Closed unmerged is not necessarily rejected.").addBreak()
+              .addTable([
+                ["Metric","Count"].map(data => ({data,header:true})),
+                ["All issues",String(allIssues.length)],
+                ["Open issues",String(openIssues.length)],
+                ["Closed issues",String(allIssues.length-openIssues.length)],
+                ["Accepted scope (labeled issues)",String(allIssues.filter(i=>has(i,"accepted")).length)],
+                ["Open PRs",String(openPRs.length)],
+                ["Merged PRs",String(merged.length)],
+                ["Closed unmerged PRs",String(closedUnmerged.length)],
+                ["Explicitly rejected issues/PRs",String([...allIssues,...prs].filter(i=>has(i,"rejected")).length)]
+              ]);
+            for (const [title,items] of sections) {
+              s.addHeading(title + " (" + items.length + ")",2);
+              if (items.length) s.addTable([header,...items.sort((a,b) => b.number-a.number).slice(0,30).map(row)]);
+              else s.addRaw("None.").addBreak();
+              if(items.length>30) s.addRaw("Showing the latest 30 by issue/PR number.").addBreak();
+            }
+            s.addLink("Issues","https://github.com/"+owner+"/"+repo+"/issues").addBreak()
+             .addLink("Pull requests","https://github.com/"+owner+"/"+repo+"/pulls");
+            await s.write();
