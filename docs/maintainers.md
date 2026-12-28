@@ -23,7 +23,7 @@ Review proposals for distinct use cases, scope, licensing, dependency cost and r
 
 - One focused change, an associated issue when applicable, and a readable diff.
 - CI must pass; review setup commands, secret handling, dependency isolation and tests.
-- Human review before merge; Copilot feedback is advisory.
+- Human review before merge; CodeRabbit feedback is advisory.
 - Squash merge coherent contributions after approval; delete merged branches when appropriate.
 - Never run untrusted contributed code with organization credentials or on a privileged runner.
 
@@ -31,7 +31,16 @@ Review proposals for distinct use cases, scope, licensing, dependency cost and r
 
 Create an active branch ruleset targeting the default branch in Settings > Rulesets. Require pull requests, one human approval (when another authorized maintainer is available), resolved conversations, and the CI check named `Agent CI` after it has run successfully. Block force pushes and deletion. Avoid enabling a mandatory approval that would lock out a sole maintainer; retain an intentional admin recovery path. Set Actions workflow token permissions read-only.
 
-For Copilot, select Automatically request Copilot code review in a branch ruleset if your GitHub plan and repository support it. Optionally enable reviewing new pushes; leave draft reviews off to control review usage. Confirm custom review instructions are enabled in Settings > Copilot > Code review. Native support and contributor eligibility depend on the plan. See [GitHub documentation](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review). Manually request a Copilot review where automatic coverage is not available.
+For AI review, use [CodeRabbit for public repositories](https://www.coderabbit.ai/oss). Install the GitHub App on this repository only via the [Marketplace listing](https://github.com/marketplace/coderabbitai). Check its free OSS plan and quotas; do not activate paid usage. The repository configuration is in `.coderabbit.yaml`. Set the configuration source to Default branch in CodeRabbit's settings if available. Automatic ready-for-review PR reviews are enabled where supported, incremental reviews are disabled to conserve quota, and the bot is not a required reviewer. Smaller public repositories (fewer than ten stars) require a manual `@coderabbitai review` request according to CodeRabbit's published guidance; do not automate that manual trigger to bypass the limit. Review again manually after substantive fixes.
+
+## Daily operations
+
+- New issues enter needs triage. The issue-triage workflow labels potential duplicates and spam, without closing or blocking anyone. It compares up to 300 recent issue records; only a maintainer confirms a duplicate or rejects spam.
+- On a genuine task, remove needs triage and any false-positive signals, apply the issue type and accepted label when scope is approved, and assign the contributor. Reserve rejected for an explicit maintainer decision; use duplicate for confirmed duplicates and link the original.
+- Ready PRs are automatically requested from the CODEOWNERS owner (except the owner’s own PRs). Keep the current human approval and Agent CI rule. For your own maintenance PRs, use the documented PR-only admin bypass only after checks pass.
+- A closed unmerged PR may be declined, withdrawn or superseded; do not count it as rejected without an explicit decision.
+
+See [solo-maintainer dashboard and merge checklist](solo-maintainer.md).
 
 ## Existing technical debt
 

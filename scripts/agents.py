@@ -49,7 +49,7 @@ def python_files(path):
             yield file
 
 
-def check(path):
+def check(path, base=""):
     if not SLUG.fullmatch(path.name):
         raise ValueError("Use a lowercase kebab-case slug")
     for name in ("README.md", "requirements.txt", ".env.example", "agent.json"):
@@ -60,8 +60,24 @@ def check(path):
     if not entry.is_relative_to(path.resolve()) or not entry.is_file() or entry.suffix != ".py":
         raise ValueError("entrypoint must be an existing Python file within this agent")
     tests = list((path / "tests").glob("test_*.py"))
-    if path.name not in LEGACY_WITHOUT_TESTS and not tests:
-        raise ValueError("New agents require at least one offline tests/test_*.py")
+    runtime_changed = False
+    if base:
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", base):
+            raise ValueError("Invalid base commit")
+        paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD",
+             "--", path.relative_to(ROOT).as_posix()], cwd=ROOT
+        ).decode("utf-8").split("\0")
+        runtime_changed = any(
+            p.endswith((".py", "requirements.txt", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "docker-compose.prod.yaml"))
+            for p in paths if p
+        )
+    if (path.name not in LEGACY_WITHOUT_TESTS or runtime_changed) and not tests:
+        raise ValueError("New agents and changes to existing agent runtime code need offline tests")
+    if path.name not in LEGACY_WITHOUT_TESTS:
+        sample = TEMPLATE / "tests" / "test_app.py"
+        if len(tests) == 1 and sample.is_file() and tests[0].read_bytes() == sample.read_bytes():
+            raise ValueError("Replace the scaffold test with meaningful tests for your agent")
     for file in python_files(path):
         ast.parse(file.read_bytes(), filename=str(file))
     print(f"OK {path.name}")
@@ -119,6 +135,7 @@ def main():
     new.add_argument("--description", required=True)
     validate = sub.add_parser("check")
     validate.add_argument("slug", nargs="?")
+    validate.add_argument("--base", default="")
     matrix = sub.add_parser("matrix")
     matrix.add_argument("--base", default="")
     args = parser.parse_args()
@@ -130,7 +147,7 @@ def main():
     elif args.command == "check":
         paths = [selected(args.slug)] if args.slug else directories()
         for path in paths:
-            check(path)
+            check(path, args.base)
     elif args.command == "matrix":
         paths = changed(args.base)
         for path in paths:
@@ -142,6 +159,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, SyntaxError) as exc:
+    except (ValueError, OSError, SyntaxError, subprocess.CalledProcessError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)

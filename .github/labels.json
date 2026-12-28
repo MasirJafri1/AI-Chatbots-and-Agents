@@ -48,5 +48,25 @@
     "name": "ECWoC27-L3",
     "color": "d93f0b",
     "description": "Advanced difficulty (provisional ECWoC label; confirm official naming)"
+  },
+  {
+    "name": "possible duplicate",
+    "color": "cfd3d7",
+    "description": "Automated similarity signal; maintainer verifies before closing"
+  },
+  {
+    "name": "possible spam",
+    "color": "d93f0b",
+    "description": "Automated intake signal requiring human verification"
+  },
+  {
+    "name": "accepted",
+    "color": "0e8a16",
+    "description": "Maintainer accepted the proposed scope or contribution"
+  },
+  {
+    "name": "rejected",
+    "color": "b60205",
+    "description": "Maintainer explicitly declined the proposal or contribution"
   }
 ]

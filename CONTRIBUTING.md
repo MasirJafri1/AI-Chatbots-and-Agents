@@ -41,10 +41,10 @@ python scripts/agents.py check my-agent
 From the agent directory after activating its own environment:
 
 ```bash
-python -m unittest discover -s tests -v
+python ../../scripts/run_agent_tests.py
 ```
 
-Add meaningful offline tests for new logic. Mock LLMs, APIs and databases. Tests must not require private credentials, paid calls, or other agents. Test actual startup locally with your own keys when necessary; describe what you verified in the PR. Static checks are not proof that an LLM service works.
+Add meaningful offline tests for new logic. Mock LLMs, APIs and databases. Tests must not require private credentials, paid calls, or other agents. Test actual startup locally with your own keys when necessary; describe what you verified in the PR. Static checks are not proof that an LLM service works. New agents and changes to existing agent runtime code must include runnable offline tests. The unchanged sample test from the scaffold is not accepted. Include realistic synthetic input/output evidence and note any live-provider checks you could not perform. Never use real personal data in a demo.
 
 ## 5. Submit
 
@@ -52,4 +52,4 @@ Commit a focused change (e.g. `feat: add document classifier`), push your branch
 
 No secrets, virtual environments, model weights, personal data, caches, or generated application state. Use synthetic test data. Do not copy third-party code without compatible rights and attribution. Explain AI-generated work and personally verify it; bulk low-quality or duplicate submissions may be rejected. One issue/agent per PR unless agreed otherwise.
 
-Reviews from Copilot are suggestions, not approval. Maintainers make the final decision. Address feedback before requesting re-review.
+CodeRabbit reviews are suggestions, not approval. Maintainers make the final decision. Address feedback before requesting re-review.

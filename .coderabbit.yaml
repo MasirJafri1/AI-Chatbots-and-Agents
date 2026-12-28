@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+inheritance: false
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: false
+    drafts: false
+  path_instructions:
+    - path: "agents/**"
+      instructions: >
+        Review the changed agent independently. Flag incorrect or missing
+        dependencies, setup/run instructions, environment examples, unsafe
+        LLM/tool/SQL actions, exposed credentials or sensitive inputs,
+        unhandled provider errors and cross-agent imports. New agent logic
+        must have meaningful offline tests using fake or mocked providers.
+        Distinguish actual correctness issues from style suggestions.
+    - path: "agents/**/tests/**"
+      instructions: >
+        Check that tests exercise the actual implementation, assertions
+        verify behavior, failures are covered, and tests require no secrets,
+        paid services, or live network calls. Flag placeholder tests.
+    - path: ".github/workflows/**"
+      instructions: >
+        Check token permissions, fork safety, injection risks and whether
+        the stable Agent CI job remains a reliable required status check.
+        Never execute contributor code in privileged workflows.
