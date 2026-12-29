@@ -1,3 +1,4 @@
+import csv
 import io
 from http import client as http_client
 import json
@@ -354,6 +355,60 @@ class CLITests(unittest.TestCase):
                     code = app.main(args)
                 self.assertEqual(code, 1)
                 self.assertTrue(stderr.getvalue().startswith("Error:"))
+
+class CSVFormatTests(unittest.TestCase):
+    def test_csv_output_has_question_answer_headers(self):
+        cards = [
+            app.Flashcard(question="What is HTTP caching?", answer="Stores reusable copies."),
+            app.Flashcard(question="What is DNS?", answer="Translates domain names."),
+        ]
+
+        rows = list(csv.reader(io.StringIO(app.format_flashcards_csv(cards))))
+
+        self.assertEqual(rows[0], ["question", "answer"])
+        self.assertEqual(rows[1], ["What is HTTP caching?", "Stores reusable copies."])
+        self.assertEqual(rows[2], ["What is DNS?", "Translates domain names."])
+
+    def test_csv_output_escapes_commas_quotes_and_newlines(self):
+        cards = [
+            app.Flashcard(question="What is a queue, really?", answer='It is "FIFO", first in, first out.'),
+            app.Flashcard(question="What spans lines?", answer="Line one\nLine two"),
+        ]
+
+        rows = list(csv.reader(io.StringIO(app.format_flashcards_csv(cards))))
+
+        self.assertEqual(rows[1], ["What is a queue, really?", 'It is "FIFO", first in, first out.'])
+        self.assertEqual(rows[2], ["What spans lines?", "Line one\nLine two"])
+
+    def test_csv_output_round_trips_unicode(self):
+        cards = [
+            app.Flashcard(question="What does café mean?", answer="A coffee shop ☕"),
+        ]
+
+        rows = list(csv.reader(io.StringIO(app.format_flashcards_csv(cards))))
+
+        self.assertEqual(rows[1], ["What does café mean?", "A coffee shop ☕"])
+
+    def test_cli_csv_output_from_sample_notes_file(self):
+        sample_file = Path(__file__).resolve().parents[1] / "examples" / "sample_notes.txt"
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+
+        with mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", stderr):
+            code = app.main(
+                ["--notes-file", str(sample_file), "--count", "2", "--mode", "mock", "--format", "csv"]
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr.getvalue(), "")
+
+        rows = list(csv.reader(io.StringIO(stdout.getvalue())))
+
+        self.assertEqual(rows[0], ["question", "answer"])
+        self.assertEqual(len(rows), 3)
+
+
 
 
 if __name__ == "__main__":

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import dataclass
 from http import client as http_client
+import io
 import json
 import math
 import os
@@ -422,6 +424,18 @@ def format_flashcards_json(cards: Sequence[Flashcard]) -> str:
     return json.dumps({"cards": [card.to_dict() for card in cards]}, indent=2)
 
 
+def format_flashcards_csv(cards: Sequence[Flashcard]) -> str:
+    """Format flashcards as CSV with question/answer headers."""
+
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["question", "answer"])
+
+    for card in cards:
+        writer.writerow([card.question, card.answer])
+
+    return buffer.getvalue()
+
 def _read_notes_file(path: str) -> str:
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -475,7 +489,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--format",
         dest="output_format",
-        choices=("text", "json"),
+        choices=("text", "json", "csv"),
         default="text",
         help="Output format (default: text).",
     )
@@ -503,6 +517,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.output_format == "json":
         print(format_flashcards_json(cards))
+    elif args.output_format == "csv":
+        print(format_flashcards_csv(cards), end="")
     else:
         print(format_flashcards_text(cards))
     return 0
