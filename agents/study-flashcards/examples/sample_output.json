@@ -1,0 +1,16 @@
+{
+  "cards": [
+    {
+      "question": "What is HTTP caching?",
+      "answer": "Stores reusable copies of responses to reduce latency and server load."
+    },
+    {
+      "question": "What is DNS?",
+      "answer": "DNS is the system that translates human-readable domain names into IP addresses."
+    },
+    {
+      "question": "According to your notes, what is the key point about \"TCP uses a three-way handshake...\"?",
+      "answer": "TCP uses a three-way handshake (SYN, SYN-ACK, ACK) to establish a reliable connection."
+    }
+  ]
+}
