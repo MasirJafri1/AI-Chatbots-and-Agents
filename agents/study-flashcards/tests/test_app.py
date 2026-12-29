@@ -1,4 +1,5 @@
 import io
+from http import client as http_client
 import json
 import os
 from pathlib import Path
@@ -135,13 +136,25 @@ class MalformedResponseTests(unittest.TestCase):
 
 
 class OpenAICompatibleProviderTests(unittest.TestCase):
+    def setUp(self):
+        env_patcher = mock.patch.dict(os.environ, {}, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
     def test_missing_api_key_raises_error(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(app.FlashcardError):
-                app.openai_compatible_provider("Notes", 1)
+        with self.assertRaises(app.FlashcardError):
+            app.openai_compatible_provider("Notes", 1)
 
     def test_invalid_base_url_raises_error(self):
-        for url in ("ftp://example.com/v1", "file:///etc/passwd", "https://user:pass@example.com/v1", "not-a-url"):
+        for url in (
+            "ftp://example.com/v1",
+            "file:///etc/passwd",
+            "https://user:pass@example.com/v1",
+            "not-a-url",
+            "http://[::1/v1",
+            "https://example.com:abc/v1",
+            "https://example.com:99999/v1",
+        ):
             with self.subTest(url=url):
                 with self.assertRaises(app.FlashcardError):
                     app.openai_compatible_provider(
@@ -149,7 +162,7 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
                     )
 
     def test_invalid_timeout_raises_error(self):
-        for timeout in (0, -5, "abc", True):
+        for timeout in (0, -5, "abc", True, "nan", "inf", "-inf", float("nan"), float("inf")):
             with self.subTest(timeout=repr(timeout)):
                 with self.assertRaises(app.FlashcardError):
                     app.openai_compatible_provider(
@@ -234,6 +247,16 @@ class OpenAICompatibleProviderTests(unittest.TestCase):
                 urlopen=lambda req, timeout: _FakeHTTPResponse(oversized),
             )
         self.assertIn("maximum allowed size", str(size_ctx.exception))
+
+    def test_incomplete_read_raises_flashcard_error(self):
+        def incomplete_urlopen(req, timeout):
+            raise http_client.IncompleteRead(b'{"choices":')
+
+        with self.assertRaises(app.FlashcardError) as ctx:
+            app.openai_compatible_provider(
+                "Notes", 1, api_key="placeholder", urlopen=incomplete_urlopen
+            )
+        self.assertIn("Incomplete or invalid HTTP response", str(ctx.exception))
 
     def test_api_key_read_from_environment(self):
         expected_content = json.dumps(

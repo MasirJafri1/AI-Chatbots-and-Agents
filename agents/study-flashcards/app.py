@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from http import client as http_client
 import json
+import math
 import os
 import re
 import sys
@@ -225,7 +227,13 @@ def mock_provider(notes: str, count: int) -> str:
 
 def _validate_base_url(base_url: str) -> str:
     cleaned = base_url.strip().rstrip("/")
-    parsed = urllib_parse.urlparse(cleaned)
+    try:
+        parsed = urllib_parse.urlparse(cleaned)
+        _ = parsed.port
+    except ValueError as exc:
+        raise FlashcardError(
+            "OPENAI_BASE_URL must be a valid http:// or https:// URL."
+        ) from exc
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise FlashcardError(
             "OPENAI_BASE_URL must be a valid http:// or https:// URL."
@@ -251,8 +259,10 @@ def _parse_timeout(raw_timeout: float | str | None) -> float:
         raise FlashcardError(
             "OPENAI_TIMEOUT_SECONDS must be a positive number."
         ) from exc
-    if timeout <= 0:
-        raise FlashcardError("OPENAI_TIMEOUT_SECONDS must be greater than zero.")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise FlashcardError(
+            "OPENAI_TIMEOUT_SECONDS must be a finite number greater than zero."
+        )
     return timeout
 
 
@@ -338,6 +348,10 @@ def openai_compatible_provider(
     except urllib_error.URLError as exc:
         raise FlashcardError(
             "Could not reach the flashcard provider. Check your network and OPENAI_BASE_URL."
+        ) from exc
+    except http_client.HTTPException as exc:
+        raise FlashcardError(
+            "Incomplete or invalid HTTP response from the flashcard provider."
         ) from exc
     except OSError as exc:
         raise FlashcardError(

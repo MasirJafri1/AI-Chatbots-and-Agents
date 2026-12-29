@@ -57,11 +57,17 @@ python app.py --notes "HTTP caching: Stores reusable copies of responses." --cou
 # Read from the bundled synthetic example file (JSON output)
 python app.py --notes-file examples/sample_notes.txt --count 3 --mode mock --format json
 
-# Read from piped stdin
-Get-Content examples/sample_notes.txt | python app.py --count 4 --mode mock
+# Read from piped stdin (bash / zsh)
+cat examples/sample_notes.txt | python app.py --count 4 --mode mock
 
 # Interactive mode (prompts to paste notes; press Enter on a blank line to finish)
 python app.py --count 3
+```
+
+On Windows PowerShell, pipe stdin with `Get-Content`:
+
+```powershell
+Get-Content examples/sample_notes.txt | python app.py --count 4 --mode mock
 ```
 
 To use a live OpenAI-compatible provider, set the variables in your shell and pass `--mode openai`:
