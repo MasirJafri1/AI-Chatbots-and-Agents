@@ -1,0 +1,5 @@
+{
+  "name": "Study Flashcards",
+  "description": "Turn short study notes into structured question/answer flashcards.",
+  "entrypoint": "app.py"
+}

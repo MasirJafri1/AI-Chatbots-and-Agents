@@ -1,0 +1,4 @@
+HTTP caching: Stores reusable copies of responses to reduce latency and server load.
+DNS is the system that translates human-readable domain names into IP addresses.
+TCP uses a three-way handshake (SYN, SYN-ACK, ACK) to establish a reliable connection.
+Binary search reduces the search interval by half on each step and requires a sorted list.
