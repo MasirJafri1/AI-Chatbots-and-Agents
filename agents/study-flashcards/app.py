@@ -423,16 +423,36 @@ def format_flashcards_json(cards: Sequence[Flashcard]) -> str:
     """Format flashcards as pretty-printed JSON."""
     return json.dumps({"cards": [card.to_dict() for card in cards]}, indent=2)
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+
+def _sanitize_csv_value(value: str) -> str:
+    """Prefix values that spreadsheets would read as formulas.
+
+    A leading =, +, - or @ (even after leading spaces/tabs) makes a
+    spreadsheet calculate the cell instead of showing the text. Prefixing
+    with a single quote keeps the original text visible as plain text.
+    """
+
+    if value.lstrip(" \t").startswith(_FORMULA_PREFIXES):
+        return "'" + value
+
+    return value
+
+
 
 def format_flashcards_csv(cards: Sequence[Flashcard]) -> str:
     """Format flashcards as CSV with question/answer headers."""
+    
 
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer)
+    writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["question", "answer"])
 
     for card in cards:
-        writer.writerow([card.question, card.answer])
+        writer.writerow(
+            [_sanitize_csv_value(card.question), _sanitize_csv_value(card.answer)]
+        )
 
     return buffer.getvalue()
 

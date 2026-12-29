@@ -407,6 +407,35 @@ class CSVFormatTests(unittest.TestCase):
 
         self.assertEqual(rows[0], ["question", "answer"])
         self.assertEqual(len(rows), 3)
+    def test_csv_output_neutralizes_formula_injection(self):
+        cards = [
+            app.Flashcard(question="=1+1", answer="=2"),
+            app.Flashcard(question="+100", answer="-5"),
+            app.Flashcard(question="@someone", answer="Normal answer"),
+        ]
+
+        rows = list(csv.reader(io.StringIO(app.format_flashcards_csv(cards))))
+
+        for row in rows[1:]:
+            for cell in row:
+                self.assertFalse(cell[:1] in ("=", "+", "-", "@"))
+
+        self.assertEqual(rows[1], ["'=1+1", "'=2"])
+        self.assertEqual(rows[2], ["'+100", "'-5"])
+        self.assertEqual(rows[3], ["'@someone", "Normal answer"])
+
+    def test_csv_output_uses_unix_line_endings(self):
+        cards = [
+            app.Flashcard(question="What spans lines?", answer="Line one\nLine two"),
+        ]
+
+        text = app.format_flashcards_csv(cards)
+
+        self.assertNotIn("\r", text)
+
+        rows = list(csv.reader(io.StringIO(text)))
+
+        self.assertEqual(rows[1], ["What spans lines?", "Line one\nLine two"])
 
 
 
