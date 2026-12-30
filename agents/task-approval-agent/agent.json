@@ -1,0 +1,5 @@
+{
+  "name": "Task Approval Agent",
+  "description": "Human-in-the-loop workflow agent with approval, revision and simulated execution",
+  "entrypoint": "app.py"
+}
