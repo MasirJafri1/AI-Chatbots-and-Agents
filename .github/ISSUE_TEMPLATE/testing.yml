@@ -1,7 +1,7 @@
 name: Testing or test coverage
 description: Propose offline tests for existing behavior or regressions
 title: "[Test] "
-labels: ["testing", "needs triage"]
+labels: ["testing"]
 body:
   - type: input
     id: agent

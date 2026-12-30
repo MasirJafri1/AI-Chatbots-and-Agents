@@ -35,6 +35,14 @@ async function triage({github, context, core}) {
   const issue = context.payload.issue;
   if (!issue || issue.pull_request) return;
   const {owner, repo} = context.repo;
+  const ownerCreated = issue.user?.login?.toLowerCase() === owner.toLowerCase();
+  if (ownerCreated && (issue.labels || []).some(label => label.name === "needs triage")) {
+    try {
+      await github.rest.issues.removeLabel({owner, repo, issue_number:issue.number, name:"needs triage"});
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
   const candidates = [];
   for (let page = 1; page <= 3; page++) {
     const {data} = await github.rest.issues.listForRepo({owner, repo, state:"all", sort:"created", direction:"desc", per_page:100, page});
@@ -42,7 +50,7 @@ async function triage({github, context, core}) {
     if (data.length < 100) break;
   }
   const matches = rankDuplicates(issue, candidates);
-  const labels = ["needs triage"];
+  const labels = ownerCreated ? [] : ["needs triage"];
   if (matches.length) labels.push("possible duplicate");
   if (spamSignal(issue)) labels.push("possible spam");
   const available = await github.paginate(github.rest.issues.listLabelsForRepo, {owner, repo, per_page:100});
