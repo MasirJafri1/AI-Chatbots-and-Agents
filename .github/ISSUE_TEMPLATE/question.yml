@@ -1,7 +1,7 @@
 name: Question or setup help
 description: Ask for project-specific help with setup, usage or contributing
 title: "[Question] "
-labels: ["question", "needs triage"]
+labels: ["question"]
 body:
   - type: input
     id: agent
