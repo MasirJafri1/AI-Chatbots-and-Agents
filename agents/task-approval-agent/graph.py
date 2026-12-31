@@ -2,8 +2,7 @@
 
 The workflow is: plan -> approve (human) -> execute (simulated) / terminate,
 then report. The plan pauses at approve until a human answers with
-approve, reject or revise. A revision returns to planning; after three
-revisions the workflow terminates instead of planning again.
+approve, reject or revise. A revision returns to planning; after four revision requests the workflow terminates.
 """
 
 import sqlite3
@@ -15,6 +14,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from planner import mock_plan
+
+import hashlib
+
+
+def plan_fingerprint(plan):
+    return hashlib.sha256("\n".join(plan).encode()).hexdigest()[:12]
+
 
 MAX_REVISIONS = 3
 
@@ -28,6 +34,8 @@ class ApprovalState(TypedDict):
     status: str
     execution_log: list[str]
     report: str
+    plan_fingerprint: str
+    planning_error: str
 
 
 def initial_state(task):
@@ -40,20 +48,36 @@ def initial_state(task):
         "status": "pending",
         "execution_log": [],
         "report": "",
+        "plan_fingerprint": "",
+        "planning_error": "",
     }
 
 
 def plan_node(state, planner):
-    plan = planner(state["task"], state["feedback"])
-    return {"plan": plan, "status": "pending"}
+    try:
+        plan = planner(state["task"], state["feedback"])
+    except Exception as error:
+        return {"plan": state["plan"], "status": "planning_failed",
+                "planning_error": str(error)}
+    return {"plan": plan, "status": "pending", "planning_error": "",
+            "plan_fingerprint": plan_fingerprint(plan)}
 
 
 def approve_node(state):
-    answer = interrupt({
-        "task": state["task"],
-        "plan": state["plan"],
-        "revision_count": state["revision_count"],
-    })
+    if state.get("planning_error"):
+        answer = interrupt({
+            "task": state["task"],
+            "planning_failed": True,
+            "error": state["planning_error"],
+            "revision_count": state["revision_count"],
+        })
+    else:
+        answer = interrupt({
+            "task": state["task"],
+            "plan": state["plan"],
+            "plan_fingerprint": state["plan_fingerprint"],
+            "revision_count": state["revision_count"],
+        })
     if isinstance(answer, dict):
         decision = str(answer.get("decision", "")).strip().lower()
         feedback = str(answer.get("feedback", "")).strip()
@@ -63,6 +87,12 @@ def approve_node(state):
     update = {"decision": decision, "feedback": feedback}
     if decision == "revise":
         update["revision_count"] = state["revision_count"] + 1
+    if decision == "retry":
+        update["planning_error"] = ""
+    if decision == "approve" and not state.get("planning_error"):
+        shown = answer.get("plan_fingerprint") if isinstance(answer, dict) else None
+        if shown is not None and shown != state["plan_fingerprint"]:
+            update["decision"] = "stale"
     return update
 
 
@@ -76,6 +106,10 @@ def route_after_approval(state):
         if state["revision_count"] > MAX_REVISIONS:
             return "terminate"
         return "plan"
+    if decision == "retry":
+        return "plan"
+    if decision == "stale":
+        return "approve"
     return "approve"
 
 

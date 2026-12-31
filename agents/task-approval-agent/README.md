@@ -14,8 +14,7 @@ approval, and only then runs a simulated execution.
 - Revision requests return to planning, with a new plan to approve.
 - The workflow generates a final report.
 
-A plan can be revised at most three times. After the third revision request
-the workflow terminates instead of planning again.
+A plan can be revised three times and planning runs again after the third request. After the fourth revision request the workflow terminates instead of planning again.
 
 Execution is always simulated. The agent never runs system commands, changes
 external systems, sends emails, or makes financial transactions.
@@ -93,5 +92,5 @@ offline. They cover all seven required cases:
 Run them from this directory:
 
 ```bash
-python -m pytest tests/test_app.py -v
+python ../../scripts/run_agent_tests.py
 ```

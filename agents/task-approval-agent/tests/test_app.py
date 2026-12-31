@@ -21,8 +21,15 @@ def pending_value(app, config):
     return None
 
 
-def resume(app, config, decision, feedback=""):
-    return app.invoke(Command(resume={"decision": decision, "feedback": feedback}), config)
+def resume(app, config, decision, feedback="", fingerprint=None):
+    payload = {"decision": decision, "feedback": feedback}
+    if fingerprint is None:
+        value = pending_value(app, config)
+        if value is not None and value.get("plan_fingerprint"):
+            payload["plan_fingerprint"] = value["plan_fingerprint"]
+    elif fingerprint:
+        payload["plan_fingerprint"] = fingerprint
+    return app.invoke(Command(resume=payload), config)
 
 
 class ApprovalTests(unittest.TestCase):
@@ -106,6 +113,43 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(state["execution_log"], [])
         self.assertNotEqual(state["status"], "executed")
         self.assertIsNotNone(pending_value(app, config))
+
+    def test_stale_approval_does_not_execute(self):
+        app = make_app()
+        config = {"configurable": {"thread_id": "t8"}}
+        app.invoke(initial_state("Write a guide"), config)
+        first = pending_value(app, config)
+        stale = first["plan_fingerprint"]
+        resume(app, config, "revise", "Make it shorter")
+        second = pending_value(app, config)
+        self.assertNotEqual(first["plan"], second["plan"])
+        resume(app, config, "approve", fingerprint=stale)
+        self.assertIsNotNone(pending_value(app, config))
+        self.assertNotEqual(app.get_state(config).values["status"], "executed")
+        resume(app, config, "approve")
+        self.assertEqual(app.get_state(config).values["status"], "executed")
+
+    def test_planning_failure_can_resume(self):
+        calls = {"n": 0}
+
+        def flaky_planner(task, feedback):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("Groq API unavailable")
+            return mock_plan(task, feedback)
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        app = build_graph(planner=flaky_planner, checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t9"}}
+        app.invoke(initial_state("Write a guide"), config)
+        value = pending_value(app, config)
+        self.assertTrue(value.get("planning_failed"))
+        self.assertEqual(app.get_state(config).values["status"], "planning_failed")
+        resume(app, config, "retry")
+        self.assertIsNotNone(pending_value(app, config))
+        self.assertEqual(app.get_state(config).values["revision_count"], 0)
+        resume(app, config, "approve")
+        self.assertEqual(app.get_state(config).values["status"], "executed")
 
 
 if __name__ == "__main__":

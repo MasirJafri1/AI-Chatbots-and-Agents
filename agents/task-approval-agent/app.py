@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from graph import build_graph, initial_state
+from graph import build_graph, initial_state, plan_fingerprint
 from planner import groq_plan, mock_plan
 
 load_dotenv()
@@ -40,6 +40,7 @@ def show_plan(value):
     print("Plan (revision " + str(value["revision_count"]) + "):")
     for number, step in enumerate(value["plan"], 1):
         print("  " + str(number) + ". " + step)
+    return plan_fingerprint(value["plan"])
 
 
 def ask_decision():
@@ -54,9 +55,19 @@ def ask_decision():
 
 
 def prompt_and_resume(app, config, value):
-    show_plan(value)
+    if value.get("planning_failed"):
+        print("\nPlanning failed: " + value.get("error", ""))
+        decision = input("Retry planning or reject? (retry/reject): ").strip().lower()
+        while decision not in ("retry", "reject"):
+            decision = input("Retry planning or reject? (retry/reject): ").strip().lower()
+        return app.invoke(Command(resume={"decision": decision, "feedback": ""}), config)
+    shown = show_plan(value)
     decision, feedback = ask_decision()
-    return app.invoke(Command(resume={"decision": decision, "feedback": feedback}), config)
+    return app.invoke(Command(resume={
+        "decision": decision,
+        "feedback": feedback,
+        "plan_fingerprint": shown,
+    }), config)
 
 
 def get_pending_interrupt(app, config):
@@ -90,7 +101,7 @@ def run_new(task, thread_id):
 def run_resume(thread_id):
     app = build_app()
     config = {"configurable": {"thread_id": thread_id}}
-    if get_pending_interrupt(app, config) is None:
+    if get_pending_interrupt(app, config) is None and app.get_state(config).values.get("status") != "planning_failed":
         print("No pending approval for thread: " + thread_id)
         return
     drive(app, config)
