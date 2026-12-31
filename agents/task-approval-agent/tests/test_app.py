@@ -151,6 +151,66 @@ class ApprovalTests(unittest.TestCase):
         resume(app, config, "approve")
         self.assertEqual(app.get_state(config).values["status"], "executed")
 
+    def test_approval_without_fingerprint_does_not_execute(self):
+        app = make_app()
+        config = {"configurable": {"thread_id": "t10"}}
+        app.invoke(initial_state("Write a guide"), config)
+        resume(app, config, "approve", fingerprint="")
+        self.assertIsNotNone(pending_value(app, config))
+        self.assertNotEqual(app.get_state(config).values["status"], "executed")
+        resume(app, config, "approve")
+        self.assertEqual(app.get_state(config).values["status"], "executed")
+
+    def test_approval_during_planning_failure_does_not_execute(self):
+        calls = {"n": 0}
+
+        def flaky_planner(task, feedback):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("Groq API unavailable")
+            return mock_plan(task, feedback)
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        app = build_graph(planner=flaky_planner, checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t11"}}
+        app.invoke(initial_state("Write a guide"), config)
+        value = pending_value(app, config)
+        self.assertTrue(value.get("planning_failed"))
+        resume(app, config, "approve", fingerprint="")
+        self.assertEqual(app.get_state(config).values["status"], "planning_failed")
+        self.assertTrue(pending_value(app, config).get("planning_failed"))
+        resume(app, config, "retry")
+        self.assertIsNotNone(pending_value(app, config))
+        resume(app, config, "approve")
+        self.assertEqual(app.get_state(config).values["status"], "executed")
+
+    def test_retry_preserves_revision_feedback(self):
+        seen = []
+        calls = {"n": 0}
+
+        def recording_planner(task, feedback):
+            calls["n"] += 1
+            seen.append(feedback)
+            if calls["n"] == 2:
+                raise RuntimeError("Groq API unavailable")
+            return mock_plan(task, feedback)
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        app = build_graph(planner=recording_planner, checkpointer=SqliteSaver(conn))
+        config = {"configurable": {"thread_id": "t12"}}
+        app.invoke(initial_state("Write a guide"), config)
+        resume(app, config, "revise", "Make it shorter")
+        value = pending_value(app, config)
+        self.assertTrue(value.get("planning_failed"))
+        self.assertEqual(app.get_state(config).values["revision_count"], 1)
+        resume(app, config, "retry")
+        self.assertEqual(app.get_state(config).values["feedback"], "Make it shorter")
+        self.assertEqual(app.get_state(config).values["revision_count"], 1)
+        self.assertEqual(seen[2], "Make it shorter")
+        self.assertIsNotNone(pending_value(app, config))
+        resume(app, config, "approve")
+        self.assertEqual(app.get_state(config).values["status"], "executed")
+
 
 if __name__ == "__main__":
     unittest.main()

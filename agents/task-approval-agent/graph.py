@@ -80,24 +80,33 @@ def approve_node(state):
         })
     if isinstance(answer, dict):
         decision = str(answer.get("decision", "")).strip().lower()
-        feedback = str(answer.get("feedback", "")).strip()
+        feedback = answer.get("feedback")
     else:
         decision = str(answer).strip().lower()
-        feedback = ""
-    update = {"decision": decision, "feedback": feedback}
+        feedback = None
+    update = {"decision": decision}
+    if feedback is not None:
+        update["feedback"] = str(feedback).strip()
     if decision == "revise":
         update["revision_count"] = state["revision_count"] + 1
     if decision == "retry":
         update["planning_error"] = ""
-    if decision == "approve" and not state.get("planning_error"):
+        update["feedback"] = state.get("feedback", "")
+    if decision == "approve":
         shown = answer.get("plan_fingerprint") if isinstance(answer, dict) else None
-        if shown is not None and shown != state["plan_fingerprint"]:
+        if state.get("planning_error") or shown != state["plan_fingerprint"]:
             update["decision"] = "stale"
     return update
 
 
 def route_after_approval(state):
     decision = state["decision"]
+    if state.get("planning_error") or state.get("status") == "planning_failed":
+        if decision == "retry":
+            return "plan"
+        if decision == "reject":
+            return "terminate"
+        return "approve"
     if decision == "approve":
         return "execute"
     if decision == "reject":

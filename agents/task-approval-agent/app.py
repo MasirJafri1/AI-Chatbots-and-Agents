@@ -60,7 +60,7 @@ def prompt_and_resume(app, config, value):
         decision = input("Retry planning or reject? (retry/reject): ").strip().lower()
         while decision not in ("retry", "reject"):
             decision = input("Retry planning or reject? (retry/reject): ").strip().lower()
-        return app.invoke(Command(resume={"decision": decision, "feedback": ""}), config)
+        return app.invoke(Command(resume={"decision": decision}), config)
     shown = show_plan(value)
     decision, feedback = ask_decision()
     return app.invoke(Command(resume={
