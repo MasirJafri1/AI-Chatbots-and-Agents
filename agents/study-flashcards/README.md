@@ -2,7 +2,7 @@
 
 Turn short pasted study notes into a structured list of question/answer flashcards.
 
-Unlike a general PDF chat or document summarizer, this agent focuses strictly on active-recall study cards: you paste a short passage, choose how many cards you want (1–10), and receive validated `question`/`answer` pairs in readable text or JSON format.
+Unlike a general PDF chat or document summarizer, this agent focuses strictly on active-recall study cards: you paste a short passage, choose how many cards you want (1–10), and receive validated `question`/`answer` pairs in readable text, JSON, or CSV format.
 
 ## Supported Python version & dependencies
 
@@ -56,6 +56,9 @@ python app.py --notes "HTTP caching: Stores reusable copies of responses." --cou
 
 # Read from the bundled synthetic example file (JSON output)
 python app.py --notes-file examples/sample_notes.txt --count 3 --mode mock --format json
+
+# Read from the bundled synthetic example file (CSV output)
+python app.py --notes-file examples/sample_notes.txt --count 3 --mode mock --format csv
 
 # Read from piped stdin (bash / zsh)
 cat examples/sample_notes.txt | python app.py --count 4 --mode mock

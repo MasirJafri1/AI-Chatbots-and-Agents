@@ -15,7 +15,7 @@ Keep labels simple. For each approved task, select a relevant issue-type label; 
 
 The ECWoC maintainer checklist requires the exact label `woc-2027` on starter issues. When a maintainer applies `good first issue`, the Tag ECWoC starter issues workflow applies `woc-2027` automatically. The label-sync workflow also backfills existing open starter issues. Do not label arbitrary submissions or promise points. Earlier provisional labels (ECWoC27/L1/L2/L3) are not managed or required; existing labels are preserved but should not be used for scoring unless the organizers confirm them. Disable the starter-label workflow after the event ends.
 
-Issue forms add the relevant issue-type label and `needs triage` automatically. Remove `needs triage` after classification. Confirm scope before assigning an issue. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
+Issue forms add the relevant issue-type label. The issue-triage workflow adds `needs triage` only for issues opened by contributors other than the repository owner. Owner-created issues skip this label; duplicate and spam checks still apply. Remove `needs triage` after classification. Confirm scope before assigning an issue. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
 
 Review proposals for distinct use cases, scope, licensing, dependency cost and reproducibility. Close duplicates with a link to the existing issue. Keep a backlog of independent agents and targeted bug fixes.
 
@@ -35,7 +35,7 @@ For AI review, use [CodeRabbit for public repositories](https://www.coderabbit.a
 
 ## Daily operations
 
-- New issues enter needs triage. The issue-triage workflow labels potential duplicates and spam, without closing or blocking anyone. It compares up to 300 recent issue records; only a maintainer confirms a duplicate or rejects spam.
+- New issues from contributors other than the repository owner enter needs triage. The issue-triage workflow labels potential duplicates and spam, without closing or blocking anyone. It compares up to 300 recent issue records; only a maintainer confirms a duplicate or rejects spam.
 - On a genuine task, remove needs triage and any false-positive signals, apply the issue type and accepted label when scope is approved, and assign the contributor. Reserve rejected for an explicit maintainer decision; use duplicate for confirmed duplicates and link the original.
 - Ready PRs are automatically requested from the CODEOWNERS owner (except the owner’s own PRs). Keep the current human approval and Agent CI rule. For your own maintenance PRs, use the documented PR-only admin bypass only after checks pass.
 - A closed unmerged PR may be declined, withdrawn or superseded; do not count it as rejected without an explicit decision.
