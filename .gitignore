@@ -20,5 +20,6 @@ htmlcov/
 *-wal
 *-shm
 agents/langgraph-chatbot/chatbot
+task-approval-agent.db
 .DS_Store
 .idea/
