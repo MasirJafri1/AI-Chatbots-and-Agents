@@ -1,19 +1,19 @@
 from ..db.collections.files import files_collection
+from ..utils.file import get_upload_dir
 from bson import ObjectId
 from pdf2image import convert_from_path
 import os
 from openai import OpenAI
 import base64
 
-# flake8:noqa
-OPEN_ROUTER_KEY = os.getenv("OPENROUTER_API_KEY")
-if not OPEN_ROUTER_KEY:
-    raise RuntimeError("Missing api key")
-
-client = OpenAI(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=OPEN_ROUTER_KEY
-)
+def get_openai_client() -> OpenAI:
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing api key")
+    return OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=api_key,
+    )
 
 
 def encode_image(image_path):
@@ -38,9 +38,10 @@ async def process_file(id: str, file_path: str):
     pages = convert_from_path(file_path)
     images = []
 
+    image_dir = get_upload_dir() / "images" / str(ObjectId(id))
+    image_dir.mkdir(parents=True, exist_ok=True)
     for i, page in enumerate(pages):
-        image_save_path = f"/mnt/uploads/images/{id}/image-{i}.jpg"
-        os.makedirs(os.path.dirname(image_save_path), exist_ok=True)
+        image_save_path = image_dir / f"image-{i}.jpg"
         page.save(image_save_path, 'JPEG')
         images.append(image_save_path)
 
@@ -52,6 +53,7 @@ async def process_file(id: str, file_path: str):
 
     images_base64 = [encode_image(img) for img in images]
 
+    client = get_openai_client()
     result = client.chat.completions.create(
         model="google/gemini-2.5-flash",
         messages=[
@@ -104,3 +106,4 @@ async def process_file(id: str, file_path: str):
             "result": result.choices[0].message.content
         }
     })
+

@@ -23,7 +23,6 @@ LEGACY_WITHOUT_TESTS = {
     "invoice-extractor",
     "news-reporter",
     "resume-ats",
-    "resume-reviewer",
     "text-to-sql"
 }
 IGNORED_DIRS = {".venv", "venv", "__pycache__", ".git", ".pytest_cache"}

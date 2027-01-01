@@ -19,6 +19,7 @@ pillow==12.1.0
 pydantic==2.12.5
 pydantic_core==2.41.5
 pymongo==4.16.0
+pypdf==6.21.4
 python-dateutil==2.9.0.post0
 python-multipart==0.0.22
 pytz==2025.2
@@ -31,3 +32,4 @@ tqdm==4.67.2
 typing-inspection==0.4.2
 typing_extensions==4.15.0
 uvicorn==0.40.0
+
