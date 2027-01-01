@@ -33,12 +33,14 @@ def model_client(prompt: str) -> str:
     if not endpoint or not key:
         raise flowchart.DiagramError("Set FLOWCHART_MODEL_URL and FLOWCHART_MODEL_KEY first.")
     body = json.dumps({"prompt": prompt}).encode()
-    request = urllib.request.Request(
-        endpoint,
-        data=body,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-    )
     try:
+        # An invalid FLOWCHART_MODEL_URL raises here, so it is built inside the
+        # guard with the call it belongs to.
+        request = urllib.request.Request(
+            endpoint,
+            data=body,
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+        )
         with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
             raw = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
@@ -50,6 +52,11 @@ def model_client(prompt: str) -> str:
         raise flowchart.DiagramError(
             "Could not reach the model endpoint. Check FLOWCHART_MODEL_URL and the network, "
             "or switch the model off and use the offline generator."
+        ) from error
+    except ValueError as error:
+        raise flowchart.DiagramError(
+            "FLOWCHART_MODEL_URL is not a valid URL. Check it, or switch the model off "
+            "and use the offline generator."
         ) from error
 
     try:

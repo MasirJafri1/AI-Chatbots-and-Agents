@@ -174,6 +174,25 @@ class BranchReadingTest(unittest.TestCase):
         self.assertIn("alt1 --> s2", source)
         self.assertIn('s2["Log the attempt"]', source)
 
+    def test_a_standalone_if_not_is_a_decision_of_its_own(self):
+        source = flowchart.generate("If not authenticated, redirect to login. Show the dashboard.")
+        # "If not authenticated" carries its own condition, so it is a decision
+        # and the redirect is its No branch.
+        self.assertIn('d1{"If not authenticated?"}', source)
+        self.assertIn('alt1["redirect to login"]', source)
+        self.assertIn('s2["Show the dashboard"]', source)
+        self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
+    def test_a_loop_after_a_stopping_decision_repeats_that_decision(self):
+        source = flowchart.generate(
+            "If the form is valid, submit it; otherwise, stop. While the queue is not empty, retry."
+        )
+        self.assertIn("d1 -->|No| finish", source)
+        # The back edge belongs to the decision, not to the finish node.
+        self.assertIn("l2 -->|again| d1", source)
+        self.assertNotIn("|again| finish", source)
+        self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
     def test_a_stop_branch_ends_the_process(self):
         source = flowchart.generate(
             "If the form is valid, submit it; otherwise, stop. Send the receipt."
@@ -258,6 +277,13 @@ class ModelClientTest(unittest.TestCase):
             "urllib.request.urlopen", return_value=_Response(b'{"text": 42}')
         ), self.assertRaises(flowchart.DiagramError):
             app.model_client("prompt")
+
+    def test_an_invalid_endpoint_is_reported_instead_of_raising(self):
+        with mock.patch.dict(
+            os.environ, {"FLOWCHART_MODEL_URL": "bad-url", "FLOWCHART_MODEL_KEY": "test-key"}
+        ):
+            with self.assertRaises(flowchart.DiagramError):
+                app.model_client("prompt")
 
     def test_missing_configuration_is_reported(self):
         with mock.patch.dict(os.environ, {"FLOWCHART_MODEL_URL": "", "FLOWCHART_MODEL_KEY": ""}):

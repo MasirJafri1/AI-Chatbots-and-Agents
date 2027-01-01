@@ -44,6 +44,9 @@ _ELSE_AT_START = re.compile(
     r"^(otherwise|else|if not|on failure|on error)(?![A-Za-z])",
     re.IGNORECASE,
 )
+# "If not, ..." continues the decision before it. "If not authenticated, ..."
+# states a condition of its own, so it is a decision rather than an else branch.
+_BARE_IF_NOT = re.compile(r"^if\s+not\s*(?:[,;:]|$)", re.IGNORECASE)
 
 # A branch that says one of these ends the process instead of falling through.
 _STOP = "stop"
@@ -124,7 +127,13 @@ def classify(clause: str) -> Step:
     """Decide what kind of step one clause describes."""
     lowered = clause.lower().lstrip("-*0123456789. ")
     if _starts_with_else_cue(clause):
-        # "Otherwise ..." and "If not ..." belong to the decision before them,
+        stripped = clause.lstrip("-*0123456789. ")
+        if lowered.startswith("if not") and not _BARE_IF_NOT.match(stripped):
+            # "If not authenticated, redirect to login" carries its own
+            # condition, so it is a decision whose No branch does the action.
+            condition, _, action = stripped.partition(",")
+            return Step("decision", _clean(condition), _clean(action) or _STOP)
+        # "Otherwise ..." and "If not, ..." belong to the decision before them,
         # so they are carried as an action and folded in by build_steps.
         return Step("action", _clean(clause))
     if lowered.startswith(_LOOP_CUES):
@@ -206,7 +215,9 @@ def render(steps: list[Step]) -> str:
             lines.append(f"    {node} -->|Yes| {yes_to}")
             if _is_stop(step.otherwise):
                 lines.append(f"    {node} -->|No| finish")
-                previous = "finish"
+                # The decision is still the last node a following step can
+                # loop back to; only the No branch ends here.
+                previous = node
                 linked_from_previous = True
                 continue
             lines.append(f"    {node} -->|No| alt{index}")
