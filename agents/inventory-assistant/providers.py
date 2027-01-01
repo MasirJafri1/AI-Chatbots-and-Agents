@@ -19,6 +19,7 @@ class ToolCallRequest:
     id: str
     name: str
     arguments: dict[str, Any]
+    argument_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,15 +62,48 @@ _CATEGORY_ALIASES: dict[str, str] = {
 }
 
 
+_IGNORED_CATEGORY_PHRASES: frozenset[str] = frozenset(
+    {
+        "all",
+        "all categories",
+        "all category",
+        "everything",
+        "inventory",
+        "the inventory",
+        "stock",
+        "the stock",
+        "store",
+        "the store",
+        "warehouse",
+        "the warehouse",
+        "total",
+        "all items",
+        "all products",
+    }
+)
+
+
 def _extract_category(text: str) -> str | None:
     lowered = text.lower()
     for alias, canonical in _CATEGORY_ALIASES.items():
         if re.search(rf"\b{re.escape(alias)}\b", lowered):
             return canonical
+
+    explicit_patterns = (
+        r"\b(?:for|in|of|under)\s+(?:the\s+)?([a-z0-9][a-z0-9 &/-]{1,40}?)\s+category\b",
+        r"\bcategory\s+(?:is\s+|named\s+|called\s+)?['\"]?([a-z0-9][a-z0-9 &/-]{1,40}?)['\"]?(?:\?|$|\.|,)",
+        r"\b(?:value|worth|valuation|summary|items|products)\s+(?:for|in|of)\s+(?:the\s+)?([a-z0-9][a-z0-9 &/-]{1,40}?)(?:\s+category)?(?:\?|$|\.|,)",
+    )
+    for pat in explicit_patterns:
+        match = re.search(pat, text, re.IGNORECASE)
+        if match:
+            candidate = match.group(1).strip()
+            if candidate.lower() not in _IGNORED_CATEGORY_PHRASES:
+                return candidate
     return None
 
 
-_WORD_NUMBERS: dict[str, int] = {
+_ONES_AND_TEENS: dict[str, int] = {
     "zero": 0,
     "one": 1,
     "two": 2,
@@ -81,24 +115,74 @@ _WORD_NUMBERS: dict[str, int] = {
     "eight": 8,
     "nine": 9,
     "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
     "fifteen": 15,
-    "twenty": 20,
-    "fifty": 50,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
 }
+
+_TENS: dict[str, int] = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+
+
+def _parse_word_number(phrase: str) -> int | None:
+    tokens = [tok for tok in re.split(r"[-\s]+", phrase.lower().strip()) if tok]
+    if not tokens:
+        return None
+
+    total = 0
+    current = 0
+    consumed = 0
+    for tok in tokens:
+        if tok == "and" and consumed > 0:
+            continue
+        if tok in _ONES_AND_TEENS:
+            current += _ONES_AND_TEENS[tok]
+            consumed += 1
+        elif tok in _TENS:
+            current += _TENS[tok]
+            consumed += 1
+        elif tok == "hundred" and current > 0:
+            current *= 100
+            consumed += 1
+        elif tok == "thousand" and (total + current) > 0:
+            total += current * 1000
+            current = 0
+            consumed += 1
+        else:
+            break
+
+    if consumed == 0:
+        return None
+    return total + current
 
 
 def _extract_threshold(text: str, default: int = 10) -> int:
     match = re.search(
-        r"\b(?:fewer\s+than|less\s+than|below|under)\s+(\d+|[a-z]+)\b",
+        r"\b(?:fewer\s+than|less\s+than|below|under)\s+(\d+|[a-z-]+(?:\s+[a-z-]+){0,3})\b",
         text,
         re.IGNORECASE,
     )
     if match:
-        token = match.group(1).lower()
+        token = match.group(1).strip()
         if token.isdigit():
             return int(token)
-        if token in _WORD_NUMBERS:
-            return _WORD_NUMBERS[token]
+        parsed = _parse_word_number(token)
+        if parsed is not None:
+            return parsed
     num_match = re.search(r"\b(\d+)\b", text)
     if num_match:
         return int(num_match.group(1))
@@ -118,7 +202,7 @@ def _extract_product_phrase(text: str) -> str:
         if match:
             candidate = match.group(1).strip()
             candidate = re.sub(
-                r"\b(currently|available|in\s+stock|right\s+now|please|products?|items?)\b",
+                r"\b(currently|available|in\s+stock|right\s+now|please|products?|items?|units?)\b",
                 "",
                 candidate,
                 flags=re.IGNORECASE,
@@ -180,7 +264,7 @@ class OfflineMockProvider(BaseToolCallingProvider):
         if not lowered:
             return None
 
-        category = _extract_category(lowered)
+        category = _extract_category(query)
 
         if any(kw in lowered for kw in ("value", "worth", "valuation", "total cost")):
             args: dict[str, Any] = {}
@@ -343,16 +427,39 @@ class OpenAIToolCallingProvider(BaseToolCallingProvider):
         parsed_calls: list[ToolCallRequest] = []
         for idx, call in enumerate(raw_calls, start=1):
             fn = call.get("function", {})
-            raw_args = fn.get("arguments") or "{}"
-            try:
-                args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-            except json.JSONDecodeError:
+            raw_args = fn.get("arguments")
+            arg_error: str | None = None
+            if raw_args is None or (isinstance(raw_args, str) and not raw_args.strip()):
+                args: dict[str, Any] = {}
+            elif isinstance(raw_args, dict):
+                args = dict(raw_args)
+            elif isinstance(raw_args, str):
+                try:
+                    parsed = json.loads(raw_args)
+                except json.JSONDecodeError as exc:
+                    args = {}
+                    arg_error = f"Invalid JSON arguments for '{fn.get('name', '')}': {exc.msg}"
+                else:
+                    if not isinstance(parsed, dict):
+                        args = {}
+                        arg_error = (
+                            f"Invalid arguments for '{fn.get('name', '')}': "
+                            "expected a JSON object."
+                        )
+                    else:
+                        args = parsed
+            else:
                 args = {}
+                arg_error = (
+                    f"Invalid arguments for '{fn.get('name', '')}': "
+                    "expected a JSON object."
+                )
             parsed_calls.append(
                 ToolCallRequest(
                     id=call.get("id") or f"call_{idx}",
                     name=fn.get("name", ""),
                     arguments=args,
+                    argument_error=arg_error,
                 )
             )
         return ProviderResponse(

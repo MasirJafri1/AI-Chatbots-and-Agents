@@ -96,7 +96,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not user_input:
             continue
-        result = agent.ask(user_input)
+        try:
+            result = agent.ask(user_input)
+        except Exception as exc:
+            print(f"\nAssistant error: Provider request failed ({exc}). Please try again.\n")
+            continue
         _print_result(result, show_tools=args.show_tools)
 
 

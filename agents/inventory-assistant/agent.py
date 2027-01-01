@@ -120,7 +120,10 @@ class InventoryAgent:
                         stopped_reason="tool_limit_exceeded",
                     )
 
-                result = execute_tool(tc.name, tc.arguments, db_path=self.db_path)
+                if tc.argument_error:
+                    result = {"status": "error", "error": tc.argument_error}
+                else:
+                    result = execute_tool(tc.name, tc.arguments, db_path=self.db_path)
                 executed.append(
                     ExecutedToolCall(name=tc.name, arguments=tc.arguments, result=result)
                 )

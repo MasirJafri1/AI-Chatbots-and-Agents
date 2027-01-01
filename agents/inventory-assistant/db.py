@@ -83,7 +83,7 @@ def get_readonly_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connecti
     resolved = Path(db_path).resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Inventory database not found: {resolved}")
-    conn = sqlite3.connect(f"file:{resolved}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only = ON")
     return conn

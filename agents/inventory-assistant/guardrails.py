@@ -23,6 +23,11 @@ _MUTATION_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Read-only phrasing that may contain words like "order" (e.g., "reorder level").
 _SAFE_READ_EXCEPTIONS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\breorder\s+level\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:in\s+)?(?:alphabetical|reverse|ascending|descending|numerical|chronological|sort)\s+order\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\border\s+(?:by|of)\b", re.IGNORECASE),
 )
 
 

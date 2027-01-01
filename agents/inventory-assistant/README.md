@@ -37,9 +37,11 @@ python app.py --query "How many keyboards are currently available?" --show-tools
 
 ### Optional OpenAI provider
 
-By default, `app.py` uses `OfflineMockProvider` when `OPENAI_API_KEY` is unset. To use an OpenAI-compatible tool-calling model, copy `.env.example` to `.env` (or export `OPENAI_API_KEY` in your shell) and run:
+By default, `app.py` uses `OfflineMockProvider` when `OPENAI_API_KEY` is unset. To use an OpenAI-compatible tool-calling model, copy `.env.example` to `.env`, set `OPENAI_API_KEY` to your API key in `.env` (or export `OPENAI_API_KEY` in your shell), and run:
 
 ```sh
+cp .env.example .env
+# Edit .env and set OPENAI_API_KEY=sk-...
 python app.py --provider openai
 ```
 

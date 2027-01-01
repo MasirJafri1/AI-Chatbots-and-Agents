@@ -299,6 +299,114 @@ class GuardrailsAndAgentTests(unittest.TestCase):
         )
         self.assertEqual(exit_code, 0)
 
+    def test_regression_1_written_threshold_twelve(self) -> None:
+        res = self.agent.ask("Which products have fewer than twelve units?")
+        self.assertEqual(res.stopped_reason, "completed")
+        self.assertEqual(res.tool_calls[0].name, "list_low_stock_items")
+        self.assertEqual(res.tool_calls[0].arguments["threshold"], 12)
+        self.assertIn("1TB NVMe External SSD", res.answer)
+
+    def test_regression_2_unknown_category_not_widened(self) -> None:
+        res = self.agent.ask("What is the total inventory value for Apparel?")
+        self.assertEqual(res.stopped_reason, "completed")
+        self.assertEqual(res.tool_calls[0].name, "get_inventory_value")
+        self.assertEqual(res.tool_calls[0].arguments["category"], "Apparel")
+        self.assertEqual(res.tool_calls[0].result["status"], "not_found")
+        self.assertIn("Apparel", res.answer)
+
+    def test_regression_3_alphabetical_order_query_allowed(self) -> None:
+        blocked, _ = is_write_or_mutation_request(
+            "List products in Electronics in alphabetical order"
+        )
+        self.assertFalse(blocked)
+        res = self.agent.ask("List products in Electronics in alphabetical order")
+        self.assertEqual(res.stopped_reason, "completed")
+        self.assertEqual(res.tool_calls[0].name, "get_category_summary")
+        self.assertIn("Ergonomic Mouse", res.answer)
+
+    def test_regression_4_sqlite_path_with_hash_and_question_mark(self) -> None:
+        special_path = Path(self.tmp_dir.name) / "inventory#demo?v=1.db"
+        ensure_database(special_path)
+        with closing(get_readonly_connection(special_path)) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        self.assertEqual(count, len(DEFAULT_SEED_PRODUCTS))
+
+    def test_regression_5_stock_query_with_units_word(self) -> None:
+        res = self.agent.ask("How many Ergonomic Mouse units are in stock?")
+        self.assertEqual(res.stopped_reason, "completed")
+        self.assertEqual(res.tool_calls[0].name, "get_stock_quantity")
+        self.assertEqual(res.tool_calls[0].result["status"], "ok")
+        self.assertEqual(res.tool_calls[0].result["total_quantity"], 25)
+        self.assertIn("25 units", res.answer)
+
+    def test_regression_6_malformed_json_tool_arguments_rejected(self) -> None:
+        first_resp = MagicMock()
+        first_resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_bad_json",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_inventory_value",
+                                    "arguments": '{"category":"Electronics"',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+        second_resp = MagicMock()
+        second_resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "The tool call failed due to invalid JSON arguments.",
+                        "tool_calls": [],
+                    }
+                }
+            ]
+        }
+
+        with patch("providers.requests.post", side_effect=[first_resp, second_resp]):
+            provider = OpenAIToolCallingProvider(api_key="test-key-offline", model="gpt-4o-mini")
+            agent = InventoryAgent(db_path=self.db_path, provider=provider)
+            res = agent.ask("What is the total inventory value for Electronics?")
+
+        self.assertEqual(res.tool_calls[0].result["status"], "error")
+        self.assertIn("Invalid JSON arguments", res.tool_calls[0].result["error"])
+
+    def test_regression_7_interactive_session_survives_provider_error(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with (
+            patch("builtins.input", side_effect=["What is the total inventory value?", "How many keyboards are in stock?", "quit"]),
+            patch(
+                "agent.InventoryAgent.ask",
+                side_effect=[
+                    RuntimeError("temporary timeout"),
+                    self.agent.ask("How many keyboards are in stock?"),
+                ],
+            ),
+            redirect_stdout(buf),
+        ):
+            exit_code = cli_main(["--db", str(self.db_path), "--provider", "offline"])
+
+        self.assertEqual(exit_code, 0)
+        output = buf.getvalue()
+        self.assertIn("Provider request failed", output)
+        self.assertIn("20 units", output)
+
+    def test_regression_8_readme_documents_openai_api_key_setup(self) -> None:
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+        self.assertIn("set `OPENAI_API_KEY`", readme)
+
 
 if __name__ == "__main__":
     unittest.main()
