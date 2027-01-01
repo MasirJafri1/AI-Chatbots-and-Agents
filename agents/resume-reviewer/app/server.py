@@ -1,3 +1,5 @@
+import logging
+
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException, Path, UploadFile
 
@@ -5,6 +7,8 @@ from .db.collections.files import FileSchema, files_collection
 from .queue.q import q
 from .queue.workers import process_file
 from .utils.file import UploadValidationError, cleanup_file, save_upload_file
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -39,16 +43,40 @@ async def upload_file(file: UploadFile):
                 status="saving",
             )
         )
-        q.enqueue(process_file, str(db_files.inserted_id), str(saved_path))
-        await files_collection.update_one(
-            {"_id": db_files.inserted_id},
-            {"$set": {"status": "queued"}},
-        )
     except Exception as exc:
         cleanup_file(saved_path)
         raise HTTPException(
             status_code=500,
+            detail="Failed to create file record.",
+        ) from exc
+
+    try:
+        q.enqueue(process_file, str(db_files.inserted_id), str(saved_path))
+    except Exception as exc:
+        cleanup_file(saved_path)
+        try:
+            await files_collection.delete_one({"_id": db_files.inserted_id})
+        except Exception:
+            logger.warning(
+                "Failed to delete orphaned file record %s after queue failure",
+                db_files.inserted_id,
+                exc_info=True,
+            )
+        raise HTTPException(
+            status_code=500,
             detail="Failed to queue uploaded file for processing.",
         ) from exc
+
+    try:
+        await files_collection.update_one(
+            {"_id": db_files.inserted_id},
+            {"$set": {"status": "queued"}},
+        )
+    except Exception:
+        logger.warning(
+            "Failed to update status to queued for file %s; job is already enqueued",
+            db_files.inserted_id,
+            exc_info=True,
+        )
 
     return {"file_id": str(db_files.inserted_id)}

@@ -68,6 +68,7 @@ class UploadPipelineTests(unittest.TestCase):
             return_value=MagicMock(inserted_id=inserted_id)
         )
         mock_collection.update_one = AsyncMock(return_value=MagicMock(modified_count=1))
+        mock_collection.delete_one = AsyncMock(return_value=MagicMock(deleted_count=1))
         mock_queue = MagicMock()
         return inserted_id, mock_collection, mock_queue
 
@@ -230,8 +231,26 @@ class UploadPipelineTests(unittest.TestCase):
         mock_collection.insert_one.assert_not_called()
         mock_queue.enqueue.assert_not_called()
 
-    def test_cleans_up_saved_file_when_queue_fails(self):
+    def test_cleans_up_saved_file_when_db_insert_fails(self):
         _, mock_collection, mock_queue = self._mock_db_and_queue()
+        mock_collection.insert_one.side_effect = RuntimeError("Mongo unavailable")
+
+        with (
+            patch.object(server, "files_collection", mock_collection),
+            patch.object(server, "q", mock_queue),
+        ):
+            response = self.client.post(
+                "/upload",
+                files={"file": ("resume.pdf", SYNTHETIC_PDF, "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(list(self.upload_dir.iterdir()), [])
+        mock_queue.enqueue.assert_not_called()
+        mock_collection.delete_one.assert_not_called()
+
+    def test_cleans_up_saved_file_and_db_record_when_queue_fails(self):
+        inserted_id, mock_collection, mock_queue = self._mock_db_and_queue()
         mock_queue.enqueue.side_effect = RuntimeError("Redis unavailable")
 
         with (
@@ -245,6 +264,48 @@ class UploadPipelineTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(list(self.upload_dir.iterdir()), [])
+        mock_collection.delete_one.assert_awaited_once_with({"_id": inserted_id})
+
+    def test_queue_failure_still_returns_500_when_orphan_delete_fails(self):
+        inserted_id, mock_collection, mock_queue = self._mock_db_and_queue()
+        mock_queue.enqueue.side_effect = RuntimeError("Redis unavailable")
+        mock_collection.delete_one.side_effect = RuntimeError("Mongo delete failed")
+
+        with (
+            patch.object(server, "files_collection", mock_collection),
+            patch.object(server, "q", mock_queue),
+        ):
+            response = self.client.post(
+                "/upload",
+                files={"file": ("resume.pdf", SYNTHETIC_PDF, "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(list(self.upload_dir.iterdir()), [])
+        mock_collection.delete_one.assert_awaited_once_with({"_id": inserted_id})
+
+    def test_preserves_saved_file_when_status_update_fails_after_enqueue(self):
+        inserted_id, mock_collection, mock_queue = self._mock_db_and_queue()
+        mock_collection.update_one.side_effect = RuntimeError("Mongo update failed")
+
+        with (
+            patch.object(server, "files_collection", mock_collection),
+            patch.object(server, "q", mock_queue),
+        ):
+            response = self.client.post(
+                "/upload",
+                files={"file": ("resume.pdf", SYNTHETIC_PDF, "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"file_id": str(inserted_id)})
+        saved_files = list(self.upload_dir.iterdir())
+        self.assertEqual(len(saved_files), 1)
+        self.assertEqual(saved_files[0].read_bytes(), SYNTHETIC_PDF)
+        mock_queue.enqueue.assert_called_once_with(
+            server.process_file, str(inserted_id), str(saved_files[0])
+        )
+        mock_collection.delete_one.assert_not_called()
 
 
 class BoundedStreamingUnitTests(unittest.IsolatedAsyncioTestCase):
