@@ -1,10 +1,12 @@
 """Offline tests for the flowchart generator. No network, no model key."""
 
+import os
 import unittest
+import urllib.error
+from unittest import mock
 
 import app
 import flowchart
-
 
 SEQUENTIAL = "Open the form. Fill in the fields. Submit the form."
 BRANCHING = (
@@ -121,6 +123,167 @@ class AppTest(unittest.TestCase):
     def test_export_refuses_invalid_source(self):
         with self.assertRaises(flowchart.DiagramError):
             flowchart.export_source("not a diagram")
+
+
+class NodeValidationTest(unittest.TestCase):
+    """validate_mermaid checks a node declaration whole, not just its opening."""
+
+    def test_rejects_unclosed_label(self):
+        ok, message = flowchart.validate_mermaid(
+            'flowchart TD\n    start([Start])\n    n1["Unclosed label\n'
+        )
+        self.assertFalse(ok)
+        self.assertIn("not valid diagram syntax", message)
+
+    def test_rejects_trailing_junk_after_a_node(self):
+        ok, message = flowchart.validate_mermaid(
+            "flowchart TD\n    start([Start])\n    n1{Decision? garbage ) ]\n"
+        )
+        self.assertFalse(ok)
+        self.assertIn("not valid diagram syntax", message)
+
+    def test_accepts_every_shape_the_renderer_emits(self):
+        for description in (SEQUENTIAL, BRANCHING, LOOPING):
+            with self.subTest(description=description):
+                source = flowchart.generate(description)
+                self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
+    def test_model_output_with_an_unclosed_label_is_refused(self):
+        bad = 'flowchart TD\n    start([Start])\n    n1["Unclosed label\n    start --> n1\n'
+        with self.assertRaises(flowchart.DiagramError):
+            flowchart.generate_with_model("anything", lambda prompt: bad)
+
+
+class BranchReadingTest(unittest.TestCase):
+    """How a clause is read decides which way the arrows go."""
+
+    def test_elsewhere_is_not_an_else_branch(self):
+        source = flowchart.generate("If the ticket is elsewhere, archive it.")
+        # The condition keeps its whole sentence: "elsewhere" is not read as an
+        # "else" that cuts the label in half and invents a No branch.
+        self.assertIn('d1{"If the ticket is elsewhere, archive it?"}', source)
+        self.assertNotIn("alt1[", source)
+
+    def test_if_not_attaches_to_the_preceding_decision(self):
+        source = flowchart.generate(
+            "If the credentials are valid, redirect to the dashboard. "
+            "If not, show an error. Log the attempt."
+        )
+        self.assertEqual(source.count("{" ), 1)
+        self.assertIn('alt1["show an error"]', source)
+        self.assertIn("alt1 --> s2", source)
+        self.assertIn('s2["Log the attempt"]', source)
+
+    def test_a_stop_branch_ends_the_process(self):
+        source = flowchart.generate(
+            "If the form is valid, submit it; otherwise, stop. Send the receipt."
+        )
+        self.assertIn("d1 -->|No| finish", source)
+        self.assertNotIn("alt1[", source)
+        self.assertIn('s2["Send the receipt"]', source)
+        self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
+    def test_a_decision_that_stops_does_not_fall_through(self):
+        source = flowchart.generate("If the request fails, stop. Retry once.")
+        self.assertIn("d1 -->|Yes| finish", source)
+        self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
+
+class _Response:
+    """The small part of an HTTP response the model client uses."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_Response":
+        return self
+
+    def __exit__(self, *exc_info) -> bool:
+        return False
+
+
+MODEL_ENV = {"FLOWCHART_MODEL_URL": "https://model.example/v1", "FLOWCHART_MODEL_KEY": "test-key"}
+
+
+class ModelClientTest(unittest.TestCase):
+    """A failing model call is reported to the page, never raised past it."""
+
+    def test_returns_the_text_field(self):
+        body = b'{"text": "flowchart TD\\n    start([Start])"}'
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", return_value=_Response(body)
+        ):
+            self.assertEqual(app.model_client("prompt"), "flowchart TD\n    start([Start])")
+
+    def test_error_status_becomes_a_diagram_error(self):
+        error = urllib.error.HTTPError("https://model.example/v1", 500, "boom", None, None)
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", side_effect=error
+        ), self.assertRaises(flowchart.DiagramError) as caught:
+            app.model_client("prompt")
+        self.assertIn("500", str(caught.exception))
+
+    def test_unreachable_endpoint_becomes_a_diagram_error(self):
+        error = urllib.error.URLError("connection refused")
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", side_effect=error
+        ), self.assertRaises(flowchart.DiagramError) as caught:
+            app.model_client("prompt")
+        self.assertIn("Could not reach", str(caught.exception))
+
+    def test_timeout_becomes_a_diagram_error(self):
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", side_effect=TimeoutError("timed out")
+        ), self.assertRaises(flowchart.DiagramError):
+            app.model_client("prompt")
+
+    def test_malformed_json_becomes_a_diagram_error(self):
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", return_value=_Response(b"<html>not json</html>")
+        ), self.assertRaises(flowchart.DiagramError) as caught:
+            app.model_client("prompt")
+        self.assertIn("did not return JSON", str(caught.exception))
+
+    def test_json_that_is_not_an_object_is_refused(self):
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", return_value=_Response(b'["a", "b"]')
+        ), self.assertRaises(flowchart.DiagramError):
+            app.model_client("prompt")
+
+    def test_a_non_string_text_field_is_refused(self):
+        with mock.patch.dict(os.environ, MODEL_ENV), mock.patch(
+            "urllib.request.urlopen", return_value=_Response(b'{"text": 42}')
+        ), self.assertRaises(flowchart.DiagramError):
+            app.model_client("prompt")
+
+    def test_missing_configuration_is_reported(self):
+        with mock.patch.dict(os.environ, {"FLOWCHART_MODEL_URL": "", "FLOWCHART_MODEL_KEY": ""}):
+            with self.assertRaises(flowchart.DiagramError):
+                app.model_client("prompt")
+
+
+class SessionStateTest(unittest.TestCase):
+    """The editor keeps its text across Streamlit reruns."""
+
+    def test_remember_source_updates_both_copies(self):
+        state = {}
+        app.remember_source(state, "flowchart TD\n")
+        self.assertEqual(state["source"], "flowchart TD\n")
+        self.assertEqual(state["edited_source"], "flowchart TD\n")
+
+    def test_remember_source_replaces_an_earlier_edit_on_regenerate(self):
+        state = {"source": "old", "edited_source": "edited by hand"}
+        app.remember_source(state, "new")
+        self.assertEqual(state["edited_source"], "new")
+
+    def test_an_edit_is_not_overwritten_by_reading_it_back(self):
+        state = {}
+        app.remember_source(state, "flowchart TD\n")
+        state["edited_source"] = "flowchart TD\n    start([Start])\n"
+        self.assertEqual(state["edited_source"], "flowchart TD\n    start([Start])\n")
 
 
 if __name__ == "__main__":

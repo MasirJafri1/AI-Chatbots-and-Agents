@@ -35,6 +35,22 @@ _LOOP_CUES = (
 )
 _ELSE_CUES = ("otherwise", "else", "if not", "on failure", "on error")
 
+# A cue only counts as a word of its own: "elsewhere" is not an "else" branch.
+_ELSE_ANYWHERE = re.compile(
+    r"(?<![A-Za-z])(otherwise|else|if not|on failure|on error)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+_ELSE_AT_START = re.compile(
+    r"^(otherwise|else|if not|on failure|on error)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+# A branch that says one of these ends the process instead of falling through.
+_STOP = "stop"
+_STOP_WORDS = frozenset(
+    {"stop", "halt", "end", "abort", "quit", "exit", "terminate", "give up", "do nothing"}
+)
+
 
 class DiagramError(ValueError):
     """Raised when a description or a model response cannot become a diagram."""
@@ -80,33 +96,50 @@ def split_clauses(description: str) -> list[str]:
 
 def _split_else(clause: str) -> tuple[str, str]:
     """Split an 'if ... otherwise ...' clause into its two branches."""
-    lowered = clause.lower()
-    for cue in _ELSE_CUES:
-        index = lowered.find(cue)
-        if index > 0:
-            head = clause[:index]
-            tail = clause[index + len(cue):]
-            tail = tail.lstrip(" ,:;-")
-            return head, tail
+    for match in _ELSE_ANYWHERE.finditer(clause):
+        head = clause[: match.start()]
+        if not head.strip():
+            continue
+        tail = clause[match.end():].lstrip(" ,:;-")
+        return head, tail
     return clause, ""
+
+
+def _is_stop(text: str) -> bool:
+    """True when a branch says the process ends there."""
+    return _clean(text).lower().rstrip(".!") in _STOP_WORDS
+
+
+def _starts_with_else_cue(clause: str) -> bool:
+    """True for an 'otherwise' / 'else' / 'if not' clause, whole words only."""
+    return bool(_ELSE_AT_START.match(clause.lower().lstrip("-*0123456789. ")))
+
+
+def _branch_action(text: str) -> str:
+    """The action a decision takes when its condition holds."""
+    return text.rsplit(",", 1)[-1].strip() if "," in text else ""
 
 
 def classify(clause: str) -> Step:
     """Decide what kind of step one clause describes."""
     lowered = clause.lower().lstrip("-*0123456789. ")
+    if _starts_with_else_cue(clause):
+        # "Otherwise ..." and "If not ..." belong to the decision before them,
+        # so they are carried as an action and folded in by build_steps.
+        return Step("action", _clean(clause))
     if lowered.startswith(_LOOP_CUES):
         return Step("loop", _clean(clause))
     if lowered.startswith(_DECISION_CUES):
         head, tail = _split_else(clause)
-        return Step("decision", _clean(head), _clean(tail) or "stop")
+        return Step("decision", _clean(head), _clean(tail) or _STOP)
     return Step("action", _clean(clause))
 
 
 def _strip_else_cue(text: str) -> str:
-    lowered = text.lower()
-    for cue in _ELSE_CUES:
-        if lowered.startswith(cue):
-            return text[len(cue):].lstrip(" ,:;-")
+    stripped = text.lstrip("-*0123456789. ")
+    match = _ELSE_AT_START.match(stripped)
+    if match:
+        return stripped[match.end():].lstrip(" ,:;-")
     return text
 
 
@@ -122,10 +155,10 @@ def build_steps(description: str) -> list[Step]:
             step.kind == "action"
             and steps
             and steps[-1].kind == "decision"
-            and steps[-1].otherwise == "stop"
-            and clause.lower().lstrip("-*0123456789. ").startswith(_ELSE_CUES)
+            and _is_stop(steps[-1].otherwise)
+            and _starts_with_else_cue(clause)
         ):
-            steps[-1].otherwise = _clean(_strip_else_cue(step.text)) or "stop"
+            steps[-1].otherwise = _clean(_strip_else_cue(step.text)) or _STOP
             continue
         steps.append(step)
     return steps
@@ -151,7 +184,8 @@ def render(steps: list[Step]) -> str:
         node = ids[index - 1]
         if step.kind == "decision":
             lines.append(f'    {node}{{"{step.text}?"}}')
-            lines.append(f'    alt{index}["{step.otherwise}"]')
+            if not _is_stop(step.otherwise):
+                lines.append(f'    alt{index}["{step.otherwise}"]')
         elif step.kind == "loop":
             lines.append(f'    {node}[/"{step.text}"/]')
         else:
@@ -166,7 +200,15 @@ def render(steps: list[Step]) -> str:
         if step.kind == "decision":
             if not linked_from_previous:
                 lines.append(f"    {previous} --> {node}")
-            lines.append(f"    {node} -->|Yes| {following}")
+            # A branch that stops goes straight to the end instead of running
+            # the steps written after the decision.
+            yes_to = "finish" if _is_stop(_branch_action(step.text)) else following
+            lines.append(f"    {node} -->|Yes| {yes_to}")
+            if _is_stop(step.otherwise):
+                lines.append(f"    {node} -->|No| finish")
+                previous = "finish"
+                linked_from_previous = True
+                continue
             lines.append(f"    {node} -->|No| alt{index}")
             lines.append(f"    alt{index} --> {following}")
             previous = following
@@ -183,6 +225,26 @@ def render(steps: list[Step]) -> str:
     if previous != "finish":
         lines.append(f"    {previous} --> finish")
     return "\n".join(lines) + "\n"
+
+
+# One pattern per node shape render() emits, anchored to the whole line so a
+# half-written label or trailing junk cannot slip through as a declaration.
+_NODE_SHAPES = (
+    re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\["([^"\\]*)"\]$'),          # s1["label"]
+    re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\(\["([^"\\]*)"\]\)$'),    # id(["label"])
+    re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\(\[([^\]"\\]*)\]\)$'),    # start([Start])
+    re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\[/"([^"\\]*)"\/\]$'),      # l1[/"label"/]
+    re.compile(r'^([A-Za-z][A-Za-z0-9_]*)\{"([^"\\]*)"\}$'),          # d1{"label"}
+)
+
+
+def _node_id(line: str) -> str | None:
+    """The node id when the whole line is one node declaration, else None."""
+    for shape in _NODE_SHAPES:
+        match = shape.match(line)
+        if match:
+            return match.group(1)
+    return None
 
 
 def validate_mermaid(source: str) -> tuple[bool, str]:
@@ -204,13 +266,11 @@ def validate_mermaid(source: str) -> tuple[bool, str]:
 
     defined: set[str] = set()
     referenced: set[str] = set()
-    node_def = re.compile(r'^([A-Za-z][A-Za-z0-9_]*)(\(\[|\[/|\["|\{)')
     edge = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)\s*-->(?:\|[^|]*\|)?\s*([A-Za-z][A-Za-z0-9_]*)$")
 
     for line in lines[1:]:
-        match = node_def.match(line)
-        if match:
-            node_id = match.group(1)
+        node_id = _node_id(line)
+        if node_id is not None:
             if not _ID.match(node_id):
                 return False, f"'{node_id}' is not a valid node id."
             defined.add(node_id)

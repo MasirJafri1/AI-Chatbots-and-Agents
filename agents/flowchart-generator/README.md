@@ -14,10 +14,11 @@ Turn a written process into Mermaid flowchart source you can edit, download and 
 
 - `split_clauses` splits the description into sentences and clauses.
 - `classify` marks each clause as an action, a decision (`if`, `when`, `unless`, `whether`, `in case`) or a loop (`while`, `until`, `repeat`, `for each`, `as long as`).
-- An `otherwise` / `else` / `on error` sentence is folded into the decision before it instead of becoming a step of its own.
+- An `otherwise` / `else` / `if not` / `on error` sentence is folded into the decision before it instead of becoming a step of its own. Cues are matched as whole words, so "elsewhere" is part of a condition, not an else branch.
+- A branch that says `stop` (or halt, end, abort, quit, exit, terminate) goes straight to the end, and the steps written after that decision are not run on that branch.
 - `render` lays out the nodes and edges, and `validate_mermaid` re-parses the result before anything is shown.
 
-`generate_with_model` is the optional model path: it sends the description to a model client, then runs the same validator on the response. A response that is not valid diagram source raises `DiagramError` and never reaches the renderer.
+`generate_with_model` is the optional model path: it sends the description to a model client, then runs the same validator on the response. A response that is not valid diagram source raises `DiagramError` and never reaches the renderer. `app.py` turns a failed connection, a timeout, an error status and a malformed JSON body into the same `DiagramError`, so the page shows the reason and keeps the diagram already on screen.
 
 Labels are stripped of `<`, `>`, quotes, backticks and backslashes, and the preview renders the diagram with Mermaid's `securityLevel: 'strict'`, so a description cannot inject markup or script.
 
@@ -57,7 +58,7 @@ From this directory:
 python ../../scripts/run_agent_tests.py
 ```
 
-16 offline tests, no network and no API key: sequential processes, decisions with an `otherwise` branch, loops with a back edge, unsafe characters in labels, an empty description, the validator rejecting a missing header, an undefined node, script markup and unknown syntax, a valid and an invalid model response, the prompt carrying the description, and export.
+35 offline tests, no network and no API key: sequential processes, decisions with an `otherwise` branch, loops with a back edge, unsafe characters in labels, an empty description, `elsewhere` staying inside its condition, `if not` folding into the decision before it, `stop` branches ending the diagram instead of falling through, the validator rejecting a missing header, an undefined node, script markup, unknown syntax, an unclosed label and trailing junk after a node, a valid and an invalid model response, the prompt carrying the description, the model client turning an error status, an unreachable endpoint, a timeout and bad JSON into a `DiagramError`, the editor keeping its text across reruns, and export.
 
 ## Limits
 

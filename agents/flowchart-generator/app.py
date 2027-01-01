@@ -7,7 +7,10 @@ Streamlit install and no model key.
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.error
+import urllib.request
 
 import flowchart
 
@@ -18,10 +21,13 @@ def run(description: str) -> str:
 
 
 def model_client(prompt: str) -> str:
-    """Optional model path. Only used when FLOWCHART_MODEL_KEY is set."""
-    import json
-    import urllib.request
+    """Optional model path. Only used when FLOWCHART_MODEL_KEY is set.
 
+    Every way the call can fail - the endpoint is unreachable, it times out, it
+    answers with an error status, or it returns something that is not the JSON
+    object we expect - is turned into a DiagramError, so the page can show the
+    reason and keep the diagram already on screen instead of stopping.
+    """
     endpoint = os.environ.get("FLOWCHART_MODEL_URL", "")
     key = os.environ.get("FLOWCHART_MODEL_KEY", "")
     if not endpoint or not key:
@@ -32,14 +38,50 @@ def model_client(prompt: str) -> str:
         data=body,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
-        payload = json.loads(response.read().decode())
-    return str(payload.get("text", ""))
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            raw = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        raise flowchart.DiagramError(
+            f"The model endpoint answered {error.code}. Try again, or switch the model off "
+            "and use the offline generator."
+        ) from error
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise flowchart.DiagramError(
+            "Could not reach the model endpoint. Check FLOWCHART_MODEL_URL and the network, "
+            "or switch the model off and use the offline generator."
+        ) from error
+
+    try:
+        payload = json.loads(raw)
+    except ValueError as error:
+        raise flowchart.DiagramError(
+            "The model endpoint did not return JSON. Check FLOWCHART_MODEL_URL, or switch "
+            "the model off and use the offline generator."
+        ) from error
+    if not isinstance(payload, dict):
+        raise flowchart.DiagramError("The model endpoint returned JSON that is not an object.")
+    text = payload.get("text", "")
+    if not isinstance(text, str):
+        raise flowchart.DiagramError("The model endpoint returned a 'text' field that is not a string.")
+    return text
 
 
 def run_with_model(description: str) -> str:
     """Generate through the model, validating whatever it returns."""
     return flowchart.generate_with_model(description, model_client)
+
+
+def remember_source(state, source: str) -> None:
+    """Point the generator and the editor at a freshly generated source.
+
+    Streamlit rebuilds the page on every rerun and gives a text box a new
+    identity when its default changes, which drops whatever was typed. Keeping
+    both copies in session state means a new generation replaces the editor
+    once, and later edits survive the reruns that follow.
+    """
+    state["source"] = source
+    state["edited_source"] = source
 
 
 def main() -> None:
@@ -66,20 +108,20 @@ def main() -> None:
         except flowchart.DiagramError as error:
             st.error(str(error))
         else:
-            st.session_state["source"] = source
+            remember_source(st.session_state, source)
 
-    source = st.session_state.get("source")
-    if not source:
+    if not st.session_state.get("source"):
         return
 
     st.subheader("Mermaid source")
-    edited = st.text_area("Edit the diagram source", value=source, height=260)
+    # A stable key keeps this box's identity across reruns, so an edit is not
+    # thrown away by the next one.
+    edited = st.text_area("Edit the diagram source", height=260, key="edited_source")
     ok, message = flowchart.validate_mermaid(edited)
     if not ok:
         st.error(message)
         return
 
-    st.session_state["source"] = edited
     st.download_button(
         "Download flowchart.mmd",
         data=flowchart.export_source(edited),
