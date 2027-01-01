@@ -133,7 +133,7 @@ def classify(clause: str) -> Step:
         stripped = clause.lstrip("-*0123456789. ")
         if lowered.startswith("if not") and not _BARE_IF_NOT.match(stripped):
             # "If not authenticated, redirect to login" carries its own
-            # condition, so it is a decision whose No branch does the action.
+            # condition, so its action belongs to the Yes branch.
             condition, _, action = stripped.partition(",")
             return Step("decision", _clean(condition), "", _clean(action) or _STOP)
         # "Otherwise ..." and "If not, ..." belong to the decision before them,
@@ -215,14 +215,21 @@ def render(steps: list[Step]) -> str:
             if not linked_from_previous:
                 lines.append(f"    {previous} --> {node}")
             if step.yes:
-                # The condition carries its own action, so that action is what
-                # the Yes branch does, and it ends there: the rest of the
-                # process is what happens when the condition does not hold.
+                # Explicit alternatives normally rejoin at the next step.
+                # Without an alternative, keep the existing guard-clause
+                # interpretation unless the next step explicitly applies to both.
+                shared = bool(step.otherwise) or (
+                    index < len(steps) and re.match(
+                        r"^(?:in (?:either|both) cases?|regardless)\b",
+                        steps[index].text, re.IGNORECASE,
+                    ) is not None
+                )
                 if _is_stop(step.yes):
                     lines.append(f"    {node} -->|Yes| finish")
                 else:
                     lines.append(f"    {node} -->|Yes| yes{index}")
-                    lines.append(f"    yes{index} --> finish")
+                    yes_to = following if shared else "finish"
+                    lines.append(f"    yes{index} --> {yes_to}")
                 if _is_stop(step.otherwise):
                     lines.append(f"    {node} -->|No| finish")
                 elif step.otherwise:
@@ -230,7 +237,8 @@ def render(steps: list[Step]) -> str:
                     lines.append(f"    alt{index} --> {following}")
                 else:
                     lines.append(f"    {node} -->|No| {following}")
-                previous = following
+                # Keep a real predecessor for a following loop's back edge.
+                previous = node if following != "finish" else "finish"
                 linked_from_previous = True
                 continue
             # A branch that stops goes straight to the end instead of running
