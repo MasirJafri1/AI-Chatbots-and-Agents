@@ -11,6 +11,7 @@ from PyPDF2 import PdfWriter
 from PyPDF2.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 import app
+from session_store import SessionIndexStore
 
 
 class NamedPDF(io.BytesIO):
@@ -154,26 +155,35 @@ class CitationTests(unittest.TestCase):
 
     def test_streamlit_source_display(self):
         from streamlit.testing.v1 import AppTest
+        store = SessionIndexStore()
         db = app.get_vector_store(app.get_text_chunks(self.docs), DeterministicEmbeddings())
-        at = AppTest.from_file(str(Path(app.__file__).resolve())).run()
-        at.session_state['pdf_index'] = db
-        with patch('langchain_google_genai.ChatGoogleGenerativeAI', return_value=FakeModel('{"answer":"15 March","citations":["S1"]}')):
-            at.text_input[0].set_value('deadline').run()
+        with patch('session_store.get_default_store', return_value=store):
+            at = AppTest.from_file(str(Path(app.__file__).resolve())).run()
+            collection = store.set_collection(
+                at.session_state['session_id'], db, filenames=('project-guide.pdf', 'other.pdf'), chunk_count=len(self.docs)
+            )
+            at.session_state['collection_id'] = collection.collection_id
+            with patch('langchain_google_genai.ChatGoogleGenerativeAI', return_value=FakeModel('{"answer":"15 March","citations":["S1"]}')):
+                at.text_input[0].set_value('deadline').run()
         self.assertFalse(at.exception)
         self.assertEqual(at.expander[0].label, 'project-guide.pdf, page 3')
 
-
     def test_streamlit_shows_both_excerpts_from_fenced_answer(self):
         from streamlit.testing.v1 import AppTest
+        store = SessionIndexStore()
         meta = {'filename': 'project-guide.pdf', 'page': 3}
         chunks = [Document(page_content='Deadline 15 March', metadata=meta),
                   Document(page_content='Deadline requires approval', metadata=meta)]
         db = app.get_vector_store(chunks, DeterministicEmbeddings())
         model = FakeModel('```json\n{"answer":"15 March with approval","citations":["S1","S2"]}\n```')
-        at = AppTest.from_file(str(Path(app.__file__).resolve())).run()
-        at.session_state['pdf_index'] = db
-        with patch('langchain_google_genai.ChatGoogleGenerativeAI', return_value=model):
-            at.text_input[0].set_value('deadline').run()
+        with patch('session_store.get_default_store', return_value=store):
+            at = AppTest.from_file(str(Path(app.__file__).resolve())).run()
+            collection = store.set_collection(
+                at.session_state['session_id'], db, filenames=('project-guide.pdf',), chunk_count=len(chunks)
+            )
+            at.session_state['collection_id'] = collection.collection_id
+            with patch('langchain_google_genai.ChatGoogleGenerativeAI', return_value=model):
+                at.text_input[0].set_value('deadline').run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.expander), 1)
         self.assertEqual(at.expander[0].label, 'project-guide.pdf, page 3')

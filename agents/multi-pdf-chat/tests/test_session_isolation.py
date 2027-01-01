@@ -309,5 +309,37 @@ class SessionIsolationTests(unittest.TestCase):
             )
 
 
+    def test_streamlit_expired_index_and_legacy_session_key_are_inaccessible(self):
+        from streamlit.testing.v1 import AppTest
+
+        shared_store = SessionIndexStore(ttl_seconds=60.0, clock=self.clock)
+        app_path = str(Path(app.__file__).resolve())
+        model = FakeModel('{"answer":"Should not run","citations":["S1"]}')
+
+        with patch("session_store.get_default_store", return_value=shared_store):
+            at = AppTest.from_file(app_path).run()
+            sid = at.session_state["session_id"]
+            col = app.index_documents_for_session(
+                sid,
+                [NamedPDF("expiring.pdf", ["Alpha deadline 10 June"])],
+                store=shared_store,
+                embeddings=self.embeddings,
+            )
+            at.session_state["collection_id"] = col.collection_id
+            # Even if a legacy pdf_index key is present in session_state, it must be ignored.
+            at.session_state["pdf_index"] = col.vector_store
+
+            self.clock.advance(61.0)
+            with patch("langchain_google_genai.ChatGoogleGenerativeAI", return_value=model):
+                at.text_input[0].set_value("deadline").run()
+
+        self.assertFalse(at.exception)
+        self.assertIsNone(model.prompt)
+        self.assertNotIn("collection_id", at.session_state)
+        self.assertTrue(
+            any("Upload and process PDFs first" in info.value for info in at.info)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

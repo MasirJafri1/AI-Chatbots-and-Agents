@@ -97,7 +97,6 @@ def clear_session_documents(session_id, *, store, session_state=None) -> bool:
     removed = store.clear_session(session_id)
     if session_state is not None:
         session_state.pop("collection_id", None)
-        removed = (session_state.pop("pdf_index", None) is not None) or removed
     return removed
 
 
@@ -108,14 +107,8 @@ def resolve_session_vector_store(session_id, *, store, session_state=None):
     if collection is not None:
         return collection.vector_store
 
-    if session_state is not None:
-        if expected_id is not None:
-            session_state.pop("collection_id", None)
-        fallback = session_state.get("pdf_index")
-        # Accept only an in-memory FAISS instance injected directly into this session;
-        # never accept serialized paths or untrusted objects.
-        if isinstance(fallback, FAISS):
-            return fallback
+    if session_state is not None and expected_id is not None:
+        session_state.pop("collection_id", None)
     return None
 
 
@@ -262,10 +255,16 @@ def main():
                 session_id, store=store, session_state=st.session_state
             )
             st.session_state["uploader_version"] = uploader_version + 1
-            if removed:
-                st.info("Document collection cleared.")
-            else:
-                st.info("No active document collection to clear.")
+            st.session_state["clear_notice"] = (
+                "Document collection cleared."
+                if removed
+                else "No active document collection to clear."
+            )
+            st.rerun()
+
+        clear_notice = st.session_state.pop("clear_notice", None)
+        if clear_notice:
+            st.info(clear_notice)
 
         active_collection = store.get_collection(
             session_id, expected_collection_id=st.session_state.get("collection_id")
