@@ -1,9 +1,10 @@
-from fastapi import FastAPI, UploadFile, Path
-from .utils.file import save_to_disk
+from bson import ObjectId
+from fastapi import FastAPI, HTTPException, Path, UploadFile
+
 from .db.collections.files import FileSchema, files_collection
 from .queue.q import q
 from .queue.workers import process_file
-from bson import ObjectId
+from .utils.file import UploadValidationError, cleanup_file, save_upload_file
 
 app = FastAPI()
 
@@ -25,27 +26,29 @@ async def get_file_by_id(id: str = Path(..., description="ID of the file")):
 
 
 @app.post("/upload")
-async def upload_file(
-    file: UploadFile
-):
+async def upload_file(file: UploadFile):
+    try:
+        saved_path, _, display_name = await save_upload_file(file)
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-    db_files = await files_collection.insert_one(
-        document=FileSchema(
-            name=file.filename,
-            status="saving"
+    try:
+        db_files = await files_collection.insert_one(
+            document=FileSchema(
+                name=display_name,
+                status="saving",
+            )
         )
-    )
-
-    files_collection.insert
-    file_path = f"/mnt/uploads/{str(db_files.inserted_id)}/{file.filename}"
-    await save_to_disk(file=await file.read(), path=file_path)
-
-    q.enqueue(process_file, str(db_files.inserted_id), file_path)
-
-    await files_collection.update_one({"_id": (db_files.inserted_id)}, {
-        "$set": {
-            "status": "queued"
-        }
-    })
+        q.enqueue(process_file, str(db_files.inserted_id), str(saved_path))
+        await files_collection.update_one(
+            {"_id": db_files.inserted_id},
+            {"$set": {"status": "queued"}},
+        )
+    except Exception as exc:
+        cleanup_file(saved_path)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to queue uploaded file for processing.",
+        ) from exc
 
     return {"file_id": str(db_files.inserted_id)}

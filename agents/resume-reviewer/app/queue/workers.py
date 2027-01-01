@@ -5,15 +5,14 @@ import os
 from openai import OpenAI
 import base64
 
-# flake8:noqa
-OPEN_ROUTER_KEY = os.getenv("OPENROUTER_API_KEY")
-if not OPEN_ROUTER_KEY:
-    raise RuntimeError("Missing api key")
-
-client = OpenAI(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=OPEN_ROUTER_KEY
-)
+def get_openai_client() -> OpenAI:
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError("Missing api key")
+    return OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=api_key,
+    )
 
 
 def encode_image(image_path):
@@ -52,6 +51,7 @@ async def process_file(id: str, file_path: str):
 
     images_base64 = [encode_image(img) for img in images]
 
+    client = get_openai_client()
     result = client.chat.completions.create(
         model="google/gemini-2.5-flash",
         messages=[
