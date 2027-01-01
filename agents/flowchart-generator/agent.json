@@ -1,0 +1,5 @@
+{
+  "name": "Flowchart Generator",
+  "description": "Turn a written process into Mermaid flowchart source",
+  "entrypoint": "app.py"
+}
