@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import uuid
@@ -6,6 +7,7 @@ from typing import Optional
 
 import aiofiles
 from fastapi import UploadFile
+from pypdf import PdfReader
 
 DEFAULT_UPLOAD_DIR = "/mnt/uploads"
 DEFAULT_MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MiB
@@ -150,8 +152,12 @@ async def save_upload_file(
     header_validated = False
     tail = b""
 
+    created = False
     try:
-        async with aiofiles.open(target_path, "wb") as out_file:
+        # A bounded synchronous write avoids an outstanding executor write
+        # racing with cancellation cleanup. Reads remain asynchronous.
+        with target_path.open("xb") as out_file:
+            created = True
             while True:
                 chunk = await upload_file.read(read_size)
                 if not chunk:
@@ -170,7 +176,7 @@ async def save_upload_file(
                             )
                         header_validated = True
 
-                await out_file.write(chunk)
+                out_file.write(chunk)
                 tail = (tail + chunk)[-PDF_TAIL_WINDOW:]
 
         if total_bytes == 0:
@@ -186,9 +192,22 @@ async def save_upload_file(
                 "Uploaded PDF is incomplete or missing %%EOF marker."
             )
 
+        # Header/trailer checks alone cannot establish that the xref, catalog,
+        # and page tree are parseable. Do not queue encrypted or empty PDFs.
+        try:
+            with target_path.open("rb") as pdf:
+                reader = PdfReader(pdf, strict=True)
+                if reader.is_encrypted or not len(reader.pages):
+                    raise InvalidPdfError()
+        except InvalidPdfError:
+            raise
+        except Exception as exc:
+            raise InvalidPdfError() from exc
+
         return target_path, total_bytes, display_name
-    except Exception:
-        cleanup_file(target_path)
+    except (Exception, asyncio.CancelledError):
+        if created:
+            cleanup_file(target_path)
         raise
 
 
@@ -201,3 +220,4 @@ async def save_to_disk(file: bytes, path: str):
     async with aiofiles.open(target_path, "wb") as out_file:
         await out_file.write(file)
     return True
+

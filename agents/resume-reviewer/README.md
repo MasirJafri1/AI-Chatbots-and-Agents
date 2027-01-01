@@ -9,6 +9,19 @@ A production-grade, AI-powered resume review API that provides professional, act
 
 ---
 
+### Upload configuration
+
+Set the same `UPLOAD_DIR` in the API and worker (default `/mnt/uploads`).
+The API accepts PDF uploads up to `MAX_UPLOAD_SIZE_BYTES` (default 10 MiB)
+and reads saved files in `UPLOAD_CHUNK_SIZE` chunks (default 64 KiB).
+The entire multipart request is capped at the PDF limit plus 64 KiB of
+multipart overhead; oversized requests receive HTTP 413 before parsing.
+PDFs must have a parseable cross-reference table, catalog and non-empty
+page tree; encrypted or malformed PDFs are rejected. This structural check
+is not a malware scan. If Redis cannot confirm the outcome of an enqueue,
+the file and record are retained for operator investigation rather than
+risking deletion of an active job's input.
+
 ## 🎯 Overview
 
 The Resume Reviewer Agent is a scalable microservice that analyzes PDF resumes and provides structured, professional feedback. It uses vision-based AI (Gemini 2.5 Flash via OpenRouter) to understand resume layouts, content, and design, delivering comprehensive reviews in three focused paragraphs.
@@ -336,3 +349,4 @@ Check out other AI agents and chatbots in the [main repository](../).
 ---
 
 **Made By MasirJafri** ⚡
+
