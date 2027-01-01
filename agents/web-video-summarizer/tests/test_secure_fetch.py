@@ -3,7 +3,9 @@
 import io
 import unittest
 from email.message import Message
+from unittest import mock
 
+import secure_fetch
 from secure_fetch import (
     MAX_DOWNLOAD_BYTES,
     UnsafeURLError,
@@ -24,31 +26,34 @@ PUBLIC = resolver_for(["93.184.216.34"])
 
 
 class FakeResponse(io.BytesIO):
-    def __init__(self, body, content_type="text/html; charset=utf-8", url="https://example.com/"):
+    def __init__(self, body, status=200, content_type="text/html; charset=utf-8",
+                 location=None):
         super().__init__(body)
+        self.status = status
         self.headers = Message()
-        self.headers["Content-Type"] = content_type
-        self._url = url
+        if content_type:
+            self.headers["Content-Type"] = content_type
+        if location:
+            self.headers["Location"] = location
+        self.close_calls = 0
 
-    def geturl(self):
-        return self._url
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.close()
-        return False
+    def close(self):
+        self.close_calls += 1
+        super().close()
 
 
-class FakeOpener:
-    def __init__(self, response):
-        self.response = response
-        self.opened = []
+class FakeTransport:
+    """Returns queued responses and records validated targets."""
 
-    def open(self, request, timeout=None):
-        self.opened.append((request.full_url, timeout))
-        return self.response
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.targets = []
+        self.timeouts = []
+
+    def __call__(self, target, timeout):
+        self.targets.append(target)
+        self.timeouts.append(timeout)
+        return self.responses.pop(0)
 
 
 class ValidatePublicUrlTests(unittest.TestCase):
@@ -85,6 +90,28 @@ class ValidatePublicUrlTests(unittest.TestCase):
         with self.assertRaises(UnsafeURLError):
             validate_public_url("http://169.254.169.254/latest/meta-data/")
 
+    def test_percent_encoded_ip_literal_is_rejected(self):
+        # Encoded forms of 127.0.0.1 and the metadata address must not
+        # reach DNS or the transport, even with a public mocked resolver.
+        for url in (
+            "http://%31%32%37.0.0.1/",
+            "http://127%2e0%2e0%2e1/",
+            "http://%31%36%39.254.169.254/latest/meta-data/",
+            "https://example%2ecom/",
+        ):
+            with self.subTest(url=url), self.assertRaises(UnsafeURLError):
+                validate_public_url(url, resolver=PUBLIC)
+
+    def test_alternate_numeric_ip_forms_are_rejected(self):
+        for url in (
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+        ):
+            with self.subTest(url=url), self.assertRaises(UnsafeURLError):
+                validate_public_url(url, resolver=PUBLIC)
+
 
 class FetchWebsiteTextTests(unittest.TestCase):
     def test_html_text_is_extracted_without_scripts(self):
@@ -92,54 +119,146 @@ class FetchWebsiteTextTests(unittest.TestCase):
             b"<html><head><title>Hidden</title></head><body>"
             b"<h1>Hello</h1><script>alert(1)</script><p>World</p></body></html>"
         )
-        opener = FakeOpener(FakeResponse(body))
+        response = FakeResponse(body)
+        transport = FakeTransport(response)
         text = fetch_website_text(
-            "https://example.com/", resolver=PUBLIC, opener=opener
+            "https://example.com/", resolver=PUBLIC, transport=transport
         )
         self.assertEqual(text, "Hello\nWorld")
-        self.assertEqual(opener.opened[0][1], 10)
+        self.assertLessEqual(transport.timeouts[0], 10)
+        self.assertEqual(response.close_calls, 1)
 
     def test_plain_text_is_returned(self):
-        opener = FakeOpener(
+        transport = FakeTransport(
             FakeResponse(b"  plain summary text  ", content_type="text/plain")
         )
         self.assertEqual(
-            fetch_website_text("https://example.com/", resolver=PUBLIC, opener=opener),
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport),
             "plain summary text",
         )
 
-    def test_non_text_content_type_is_rejected(self):
-        opener = FakeOpener(
-            FakeResponse(b"%PDF-1.4", content_type="application/pdf")
-        )
+    def test_non_text_content_type_is_rejected_and_closed(self):
+        response = FakeResponse(b"%PDF-1.4", content_type="application/pdf")
+        transport = FakeTransport(response)
         with self.assertRaises(WebsiteFetchError):
-            fetch_website_text("https://example.com/", resolver=PUBLIC, opener=opener)
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(response.close_calls, 1)
 
     def test_oversized_download_is_rejected(self):
-        opener = FakeOpener(
+        transport = FakeTransport(
             FakeResponse(b"x" * (MAX_DOWNLOAD_BYTES + 1), content_type="text/plain")
         )
         with self.assertRaises(WebsiteFetchError):
-            fetch_website_text("https://example.com/", resolver=PUBLIC, opener=opener)
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
 
-    def test_redirect_to_private_address_is_rejected(self):
-        # Simulates a redirect chain ending on an internal address: the
-        # final URL is revalidated even if an opener followed redirects.
-        opener = FakeOpener(
-            FakeResponse(b"<p>secret</p>", url="http://169.254.169.254/")
-        )
+    def test_redirect_body_is_closed_before_next_hop(self):
+        redirect = FakeResponse(b"redirecting", status=302,
+                                location="https://example.com/final")
+        final = FakeResponse(b"<p>done</p>")
+        closed_before_second_hop = []
+
+        class CheckingTransport(FakeTransport):
+            def __call__(self, target, timeout):
+                if self.targets:
+                    closed_before_second_hop.append(redirect.close_calls)
+                return super().__call__(target, timeout)
+
+        transport = CheckingTransport(redirect, final)
+        text = fetch_website_text("https://example.com/", resolver=PUBLIC,
+                                  transport=transport)
+        self.assertEqual(text, "done")
+        self.assertEqual(closed_before_second_hop, [1])
+        self.assertEqual(final.close_calls, 1)
+        self.assertEqual(transport.targets[1].path, "/final")
+
+    def test_redirect_to_private_address_is_rejected_and_closed(self):
+        redirect = FakeResponse(b"go", status=302,
+                                location="http://169.254.169.254/")
+        transport = FakeTransport(redirect)
         with self.assertRaises(UnsafeURLError):
-            fetch_website_text("https://example.com/", resolver=PUBLIC, opener=opener)
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(redirect.close_calls, 1)
+        self.assertEqual(len(transport.targets), 1)
 
-    def test_unsafe_url_never_reaches_opener(self):
-        opener = FakeOpener(FakeResponse(b"<p>x</p>"))
+    def test_redirect_to_percent_encoded_ip_is_rejected(self):
+        redirect = FakeResponse(b"go", status=302,
+                                location="http://%31%32%37.0.0.1/")
+        transport = FakeTransport(redirect)
+        with self.assertRaises(UnsafeURLError):
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(redirect.close_calls, 1)
+
+    def test_unsafe_url_never_reaches_transport(self):
+        transport = FakeTransport(FakeResponse(b"<p>x</p>"))
         with self.assertRaises(UnsafeURLError):
             fetch_website_text(
                 "https://example.com/",
                 resolver=resolver_for(["127.0.0.1"]),
-                opener=opener,
+                transport=transport,
             )
-        self.assertEqual(opener.opened, [])
+        self.assertEqual(transport.targets, [])
+
+    def test_dns_rebinding_cannot_change_pinned_address(self):
+        # First resolution is public, a second would be private. The
+        # target handed to the transport must carry only the validated
+        # public address, and DNS must be consulted once for the hop.
+        calls = []
+
+        def rebinding_resolver(hostname, port):
+            calls.append(hostname)
+            address = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"
+            return [(2, 1, 6, "", (address, port))]
+
+        transport = FakeTransport(FakeResponse(b"<p>pinned</p>"))
+        text = fetch_website_text("https://example.com/", resolver=rebinding_resolver,
+                                  transport=transport)
+        self.assertEqual(text, "pinned")
+        self.assertEqual(calls, ["example.com"])
+        self.assertEqual(
+            transport.targets[0].addresses, ((2, ("93.184.216.34", 443)),)
+        )
+        self.assertEqual(transport.targets[0].hostname, "example.com")
+
+
+class PinnedTransportTests(unittest.TestCase):
+    def test_https_connects_to_pinned_ip_with_original_tls_hostname(self):
+        target = secure_fetch._validate_target(
+            "https://example.com/article?x=1", resolver=PUBLIC
+        )
+        raw_socket = mock.Mock()
+        wrapped_socket = mock.Mock()
+        context = mock.Mock()
+        context.wrap_socket.return_value = wrapped_socket
+        connection = mock.Mock()
+        response = mock.Mock(status=200)
+        connection.getresponse.return_value = response
+
+        with mock.patch.object(
+            secure_fetch.socket, "socket", return_value=raw_socket
+        ) as socket_factory, mock.patch.object(
+            secure_fetch.http.client, "HTTPConnection", return_value=connection
+        ):
+            result = secure_fetch._open_pinned(target, 5, ssl_context=context)
+
+        socket_factory.assert_called_once_with(2, secure_fetch.socket.SOCK_STREAM)
+        raw_socket.connect.assert_called_once_with(("93.184.216.34", 443))
+        context.wrap_socket.assert_called_once_with(
+            raw_socket, server_hostname="example.com"
+        )
+        self.assertIs(connection.sock, wrapped_socket)
+        connection.putrequest.assert_called_once_with(
+            "GET", "/article?x=1", skip_host=True, skip_accept_encoding=True
+        )
+        connection.putheader.assert_any_call("Host", "example.com")
+        self.assertEqual(result.status, 200)
+        result.close()
+        response.close.assert_called_once_with()
+        connection.close.assert_called_once_with()
 
 
 if __name__ == "__main__":
