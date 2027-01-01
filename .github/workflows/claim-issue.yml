@@ -1,4 +1,4 @@
-name: Claim issue
+name: Claim or release issue
 on:
   issue_comment:
     types: [created]
@@ -9,7 +9,7 @@ jobs:
   claim:
     if: >-
       !github.event.issue.pull_request &&
-      github.event.comment.body == '/claim' &&
+      (github.event.comment.body == '/claim' || github.event.comment.body == '/unclaim') &&
       github.event.comment.user.type != 'Bot'
     concurrency:
       group: issue-claim-${{ github.event.issue.number }}

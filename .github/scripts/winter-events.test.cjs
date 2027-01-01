@@ -11,7 +11,7 @@ function fixture(issue=baseIssue(),pr={number:9,state:"open",base:{ref:"main"},u
       get:async()=>({data:issue}),
       createComment:async({body})=>{comments.push(body)},
       addAssignees:async({assignees})=>{assigns.push(...assignees);issue.assignees.push(...assignees.map(login=>({login})));return {data:issue}},
-      removeAssignees:async({assignees})=>{issue.assignees=issue.assignees.filter(x=>!assignees.includes(x.login))},
+      removeAssignees:async({assignees})=>{issue.assignees=issue.assignees.filter(x=>!assignees.includes(x.login));return {data:issue}},
       addLabels:async({labels})=>{applied.push(...labels)}
     },
     pulls:{get:async()=>({data:pr})}
@@ -51,4 +51,27 @@ test("PR with wrong assignee, multiple issues, no level or unrelated issue stays
 });
 test("closed PR is never retroactively labeled",async()=> {
   const x=fixture();x.pr.state="closed";await labelPR(x);assert.deepEqual(x.applied,[]);
+});
+
+test("unclaim releases own assignment and allows another claim",async()=> {
+  const x=fixture();await claim(x);
+  x.context.payload.comment.body="/unclaim";await claim(x);
+  assert.equal(x.issue.assignees.length,0);assert.match(x.comments.at(-1),/now available/);
+  x.context.payload.comment.body="/claim";x.context.payload.comment.user.login="bob";await claim(x);
+  assert.deepEqual(x.assigns,["alice","bob"]);assert.equal(x.issue.assignees[0].login,"bob");
+});
+test("unclaim cannot release another user's assignment",async()=> {
+  const x=fixture({...baseIssue(),assignees:[{login:"bob"}]});
+  x.context.payload.comment.body="/unclaim";await claim(x);
+  assert.deepEqual(x.issue.assignees,[{login:"bob"}]);assert.match(x.comments.at(-1),/not assigned/);
+});
+test("unclaim preserves other assignees and works even if triage was added",async()=> {
+  const x=fixture({...baseIssue(),labels:labels("wocs","needs triage"),assignees:[{login:"alice"},{login:"bob"}]});
+  x.context.payload.comment.body="/unclaim";await claim(x);
+  assert.deepEqual(x.issue.assignees,[{login:"bob"}]);
+});
+test("closed issue cannot be unclaimed automatically",async()=> {
+  const x=fixture({...baseIssue(),state:"closed",assignees:[{login:"alice"}]});
+  x.context.payload.comment.body="/unclaim";await claim(x);
+  assert.deepEqual(x.issue.assignees,[{login:"alice"}]);
 });

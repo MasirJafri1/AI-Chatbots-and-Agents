@@ -18,14 +18,35 @@ function linkedNumbers(body) {
 }
 async function claim({github, context, core}) {
   const {issue, comment} = context.payload;
+  const command = String(comment?.body || "").trim();
   if (!issue || issue.pull_request || !comment || comment.user?.type === "Bot" ||
-      String(comment.body).trim() !== "/claim") return;
+      !["/claim", "/unclaim"].includes(command)) return;
   const {owner, repo} = context.repo;
   const issue_number = issue.number;
   const login = comment.user.login;
   const params = {owner, repo, issue_number};
   const reply = body => github.rest.issues.createComment({...params, body});
   const {data: fresh} = await github.rest.issues.get(params);
+  if (command === "/unclaim") {
+    if (fresh.state !== "open" || fresh.locked) {
+      await reply("This issue cannot be released automatically. Please contact a maintainer.");
+      return;
+    }
+    if (!fresh.assignees?.some(a => equalLogin(a.login, login))) {
+      await reply("You are not assigned to this issue. Only your own assignment can be released.");
+      return;
+    }
+    const {data: released} = await github.rest.issues.removeAssignees({...params, assignees:[login]});
+    if (released.assignees?.some(a => equalLogin(a.login, login))) {
+      await reply("GitHub could not release your assignment. Please contact a maintainer.");
+      return;
+    }
+    await reply(released.assignees?.length
+      ? "Your assignment has been released. Other assignees remain unchanged."
+      : "Your assignment has been released. This issue is now available for another contributor.");
+    core.notice("Assignment released.");
+    return;
+  }
   if (fresh.state !== "open" || fresh.locked || !eligible(fresh)) {
     await reply("This issue is not available for automatic claiming. Please contact a maintainer.");
     return;

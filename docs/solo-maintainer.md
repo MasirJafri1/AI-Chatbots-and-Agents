@@ -22,7 +22,7 @@ The repository's **Maintainer report** Actions workflow gives an automatic daily
 2. If duplicate, link the canonical issue, apply duplicate, and close as not planned if appropriate. If spam, reject or report it only after confirming. If legitimate, remove false-positive labels.
 3. If accepted, add accepted plus the relevant type and difficulty if appropriate; assign the chosen contributor and specify acceptance criteria. Do not assign multiple people to the same task unless intentionally collaborating.
 4. If declined, explain briefly and respectfully, label rejected, and close as not planned. Never use rejection labels for a user who withdraws voluntarily.
-5. Apply `woc-2027` and `wocs` to eligible shared issues, along with exactly one of `level 1`, `level 2` or `level 3`. Contributors can request assignment with `/claim`. Verify registration and contribution dates before merging; do not promise points for merely opening an issue.
+5. Apply `woc-2027` and `wocs` to eligible shared issues, along with exactly one of `level 1`, `level 2` or `level 3`. Contributors can request assignment with `/claim` or release their own assignment with `/unclaim`. Verify registration and contribution dates before merging; do not promise points for merely opening an issue.
 
 ## Winter event maintainer checklist
 
