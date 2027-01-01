@@ -86,6 +86,36 @@ def mentions(text, name):
     return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text))
 
 
+NEGATION = re.compile(r"\b(?:not|never|no|cannot|neither|nor|without|false)\b|n['’]t\b", re.I)
+
+
+def supports_relationship(text, quote, source, label, target):
+    """Recognize explicit English triples, including passive agent phrases."""
+    start = text.index(quote)
+    end = start + len(quote)
+    # Check the surrounding clause too, since a quote can omit a leading negation.
+    for clause in re.finditer(r"[^.!?;\n]+", text):
+        if clause.start() >= end:
+            break
+        if clause.end() <= start or NEGATION.search(clause.group()):
+            continue
+        evidence = normalize(text[max(start, clause.start()):min(end, clause.end())])
+        if mentions(evidence, f"{source} {label} {target}"):
+            return True
+
+        subject, predicate, obj = map(re.escape, (source, label, target))
+        passive = rf"{obj} (?:was|were|is|are|has been|have been) {predicate} by {subject}"
+        if re.search(rf"(?<!\w){passive}(?!\w)", evidence):
+            return True
+        # "Ember is a database written in Rust" also describes Ember's language.
+        if label == "written in" and re.search(
+            rf"(?<!\w){subject} is (?:an? [\w-]+(?: [\w-]+){{0,5}} )?written in {obj}(?!\w)",
+            evidence,
+        ):
+            return True
+    return False
+
+
 def build_graph(text, provider):
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
         raise ExtractionError(f"Enter 1 to {MAX_TEXT} characters of text.")
@@ -118,8 +148,7 @@ def build_graph(text, provider):
                 or quote not in text):
             skipped += 1
             continue
-        context = normalize(quote)
-        if not all(mentions(context, word) for word in (source, target, label)):
+        if not supports_relationship(text, quote, source, label, target):
             skipped += 1
             continue
         # The label is the edge key so distinct predicates between a pair survive.

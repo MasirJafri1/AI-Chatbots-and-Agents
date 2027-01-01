@@ -59,6 +59,44 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(set(graph.nodes), {"nova", "atlas"})
         self.assertEqual(list(graph.edges()), [("nova", "atlas")])
 
+    def test_direction_in_active_and_passive_voice(self):
+        for text in ("Nova created Atlas.", "Atlas was created by Nova."):
+            with self.subTest(text=text):
+                self.data["relationships"] = [
+                    dict(self.edge, evidence=text),
+                    dict(self.edge, source="Atlas", target="Nova", evidence=text),
+                ]
+                graph, skipped = build_graph(text, Mock(return_value=self.data))
+                self.assertEqual(list(graph.edges(keys=True)), [("nova", "atlas", "created")])
+                self.assertEqual(skipped, 1)
+
+    def test_negated_claims_are_skipped(self):
+        for text, label in [
+            ("Nova did not create Atlas.", "create"),
+            ("Nova didn’t create Atlas.", "create"),
+            ("Nova never created Atlas.", "created"),
+            ("Atlas was not created by Nova.", "created"),
+            ("Nova did not create Atlas.", "did not create"),
+            ("It is false that Nova created Atlas.", "created"),
+        ]:
+            with self.subTest(text=text):
+                self.data["relationships"] = [dict(self.edge, label=label, evidence=text)]
+                graph, skipped = build_graph(text, Mock(return_value=self.data))
+                self.assertEqual((graph.number_of_edges(), skipped), (0, 1))
+
+    def test_short_quote_cannot_hide_negation(self):
+        text = "It is not true that Nova created Atlas. Nova supports Atlas."
+        self.data["relationships"].append(dict(self.edge, label="supports", evidence="Nova supports Atlas."))
+        graph, skipped = build_graph(text, Mock(return_value=self.data))
+        self.assertEqual(list(graph.edges(keys=True)), [("nova", "atlas", "supports")])
+        self.assertEqual(skipped, 1)
+
+    def test_unrelated_mentions_do_not_supply_a_target(self):
+        text = "Nova created Ember. Atlas uses Ember."
+        self.data["relationships"] = [dict(self.edge, evidence=text)]
+        graph, skipped = build_graph(text, Mock(return_value=self.data))
+        self.assertEqual((graph.number_of_edges(), skipped), (0, 1))
+
     def test_invalid_input_never_calls_provider(self):
         provider = Mock()
         for text in ("  ", "x" * (MAX_TEXT + 1)):

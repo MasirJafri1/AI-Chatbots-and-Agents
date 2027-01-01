@@ -1,6 +1,5 @@
 """Streamlit entry point for the Knowledge Graph Builder."""
 import json
-from html import escape
 from textwrap import fill
 
 import networkx as nx
@@ -15,16 +14,21 @@ SAMPLE = (
 )
 
 
+def reset_graph_selection():
+    # A new component identity clears the previous click after a dropdown change.
+    st.session_state.graph_version = st.session_state.get("graph_version", 0) + 1
+
+
 def render_graph(graph):
     names = nx.get_node_attributes(graph, "label")
-    # Component IDs are internal. Only plain labels and escaped tooltips use user text.
-    keys = list(graph)
-    ids = {key: f"entity-{i}" for i, key in enumerate(keys)}
+    # The component uses the title as a double-click URL. Keep its internal ID default.
+    version = st.session_state.get("graph_version", 0)
+    ids = {key: f"entity-{version}-{i}" for i, key in enumerate(graph)}
     nodes = [
-        Node(id=ids[key], label=fill(names[key], 22), title=escape(names[key]), shape="box",
+        Node(id=ids[key], label=fill(names[key], 22), shape="box",
              color="#CCFBF1" if graph.out_degree(key) else "#DBEAFE",
              margin=12, font={"color": "#112D42", "size": 16})
-        for key in keys
+        for key in graph
     ]
     edges = [
         Edge(source=ids[u], target=ids[v], label=fill(edge["label"], 20),
@@ -35,9 +39,8 @@ def render_graph(graph):
                     physics={"barnesHut": {"springLength": 190}, "stabilization": True})
     config.width = "100%"
     selected = agraph(nodes, edges, config)
-    if selected in ids.values() and selected != st.session_state.get("last_click"):
-        st.session_state.last_click = selected
-        st.session_state.entity = keys[int(selected.split("-")[1])]
+    if selected in ids.values():
+        st.session_state.entity = next(key for key in graph if ids[key] == selected)
 
 
 def show_result(graph, skipped):
@@ -57,7 +60,8 @@ def show_result(graph, skipped):
     with inspector:
         st.subheader("Evidence")
         names = nx.get_node_attributes(graph, "label")
-        key = st.selectbox("Inspect entity", list(graph), format_func=names.get, key="entity")
+        key = st.selectbox("Inspect entity", list(graph), format_func=names.get, key="entity",
+                           on_change=reset_graph_selection)
         links = [(u, v, d) for u, v, d in graph.edges(data=True) if key in (u, v)]
         if not links:
             st.caption("No supported relationships for this entity.")
@@ -82,7 +86,8 @@ else:
     st.caption("Try simple sentences using created, uses, supports, depends on or is a.")
 text = st.text_area("Source text", SAMPLE, max_chars=MAX_TEXT, height=105)
 if st.button("Build graph", type="primary"):
-    for field in ("result", "entity", "last_click"):
+    reset_graph_selection()
+    for field in ("result", "entity"):
         st.session_state.pop(field, None)
     try:
         with st.spinner("Extracting relationships…"):
