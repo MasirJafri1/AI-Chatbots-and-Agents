@@ -22,6 +22,8 @@ streamlit run app.py
 
 Enter a Groq key in the app's password field and a supported public URL. No .env is required by the current implementation.
 
+Website URLs are loaded through `secure_fetch.py`: only public http and https addresses are fetched, TLS certificates are verified, redirects are revalidated, and downloads are time and size capped with textual content types only. Private, loopback and link local destinations are rejected.
+
 ## Validation
 
 From the repository root: `python scripts/agents.py check web-video-summarizer`. Existing app behavior and external provider availability need manual verification; use synthetic inputs and never commit secrets.

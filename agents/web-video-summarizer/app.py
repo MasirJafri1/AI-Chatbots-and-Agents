@@ -3,8 +3,8 @@ import streamlit as st
 from langchain.prompts import PromptTemplate
 from langchain_groq import ChatGroq
 from langchain.chains.summarize import load_summarize_chain
-from langchain_community.document_loaders import UnstructuredURLLoader
 from youtube_transcript_api import YouTubeTranscriptApi
+from secure_fetch import UnsafeURLError, WebsiteFetchError, fetch_website_text
 from pytube import YouTube
 from langchain.schema import Document
 
@@ -57,18 +57,12 @@ if st.button("Summarize"):
                         st.stop()
                     docs = [Document(page_content=text_data)]
                 else:
-                    loader = UnstructuredURLLoader(
-                        urls=[generic_url],
-                        ssl_verify=False,
-                        headers={
-                            "User-Agent": (
-                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                                "Chrome/124.0.0.0 Safari/537.36"
-                            ),
-                        },
-                    )
-                    docs = loader.load()
+                    try:
+                        website_text = fetch_website_text(generic_url)
+                    except (UnsafeURLError, WebsiteFetchError) as fetch_error:
+                        st.error(str(fetch_error))
+                        st.stop()
+                    docs = [Document(page_content=website_text)]
 
                 llm = ChatGroq(model="llama-3.3-70b-versatile", api_key=groq_api_key)
 
