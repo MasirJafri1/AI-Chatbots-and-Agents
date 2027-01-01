@@ -25,3 +25,15 @@ Upload non-sensitive sample PDFs.
 ## Validation
 
 From the repository root: `python scripts/agents.py check multi-pdf-chat`. Existing app behavior and external provider availability need manual verification; use synthetic inputs and never commit secrets.
+
+### Source citations
+
+Upload and process PDFs before asking questions. Answers cite the retrieved PDF filename and 1-based page number; expand a source to see its supporting text. Each upload gets an in-memory session index with page metadata. Legacy `faiss_index` folders are not read or removed; reprocess your original PDFs to rebuild the index safely. Scanned pages without extractable text are not indexed.
+
+Run the offline tests (synthetic PDFs, deterministic FAISS embeddings, mocked model):
+
+```bash
+python ../../scripts/run_agent_tests.py
+```
+
+Live Gemini and embedding-model access require the user's own configuration and are not part of the offline tests.
