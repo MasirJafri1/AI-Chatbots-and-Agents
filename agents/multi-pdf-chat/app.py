@@ -1,4 +1,5 @@
 import json
+import re
 
 import streamlit as st
 from dotenv import load_dotenv
@@ -69,6 +70,14 @@ def build_context(docs):
 
 def parse_answer(raw, evidence):
     """Never trust model-generated file names, page numbers or unknown IDs."""
+    if isinstance(raw, str):
+        raw = raw.strip()
+        # Accept a single Markdown JSON fence, but never extract arbitrary
+        # JSON fragments from surrounding prose.
+        fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", raw,
+                              flags=re.IGNORECASE | re.DOTALL)
+        if fenced:
+            raw = fenced.group(1)
     try:
         result = json.loads(raw)
     except (TypeError, ValueError):
@@ -81,16 +90,17 @@ def parse_answer(raw, evidence):
         return NO_ANSWER, []
     if answer.strip().rstrip(".") == NO_ANSWER.rstrip("."):
         return NO_ANSWER, []
-    sources = []
-    seen = set()
+    grouped = {}
     for key in ids:
         if not isinstance(key, str) or key not in evidence:
             continue
         doc = evidence[key]
         name, page = doc.metadata["filename"], doc.metadata["page"]
-        if (name, page) not in seen:
-            seen.add((name, page))
-            sources.append((name, page, doc.page_content))
+        excerpts = grouped.setdefault((name, page), [])
+        if doc.page_content not in excerpts:
+            excerpts.append(doc.page_content)
+    sources = [(name, page, "\n\n".join(excerpts))
+               for (name, page), excerpts in grouped.items()]
     if not sources:
         return NO_ANSWER, []
     return answer.strip(), sources

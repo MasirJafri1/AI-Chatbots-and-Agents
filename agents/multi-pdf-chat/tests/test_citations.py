@@ -90,6 +90,35 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(answer, '15 March')
         self.assertEqual(sources, [('project-guide.pdf', 3, 'Deadline 15 March')])
 
+    def test_fenced_json_matches_bare_json(self):
+        _, evidence = app.build_context([self.docs[2]])
+        raw = json.dumps({'answer': '15 March', 'citations': ['S1']})
+        for fence in ('json', '', 'JSON'):
+            with self.subTest(fence=fence):
+                wrapped = f"  ```{fence}\n{raw}\n```  "
+                self.assertEqual(app.parse_answer(wrapped, evidence),
+                                 ('15 March', [('project-guide.pdf', 3, 'Deadline 15 March')]))
+
+    def test_fenced_unknown_id_and_trailing_text_fail_closed(self):
+        _, evidence = app.build_context([self.docs[2]])
+        self.assertEqual(app.parse_answer('```json\n{"answer":"Wrong","citations":["S999"]}\n```', evidence),
+                         (app.NO_ANSWER, []))
+        self.assertEqual(app.parse_answer('```json\n{"answer":"15 March","citations":["S1"]}\n``` extra', evidence),
+                         (app.NO_ANSWER, []))
+
+    def test_group_all_cited_excerpts_by_source(self):
+        meta = {'filename': 'a.pdf', 'page': 4}
+        docs = [Document(page_content='First excerpt', metadata=meta),
+                Document(page_content='Second excerpt', metadata=meta),
+                Document(page_content='Uncited excerpt', metadata=meta),
+                Document(page_content='Another page', metadata={'filename': 'a.pdf', 'page': 5})]
+        _, evidence = app.build_context(docs)
+        raw = json.dumps({'answer': 'Combined answer', 'citations': ['S1', 'S4', 'S2', 'S1']})
+        self.assertEqual(app.parse_answer(raw, evidence), ('Combined answer', [
+            ('a.pdf', 4, 'First excerpt\n\nSecond excerpt'),
+            ('a.pdf', 5, 'Another page'),
+        ]))
+
     def test_no_fabricated_citations(self):
         _, evidence = app.build_context([self.docs[2]])
         self.assertEqual(app.parse_answer('{"answer":"Wrong","citations":["S999"]}', evidence), (app.NO_ANSWER, []))
@@ -132,6 +161,25 @@ class CitationTests(unittest.TestCase):
             at.text_input[0].set_value('deadline').run()
         self.assertFalse(at.exception)
         self.assertEqual(at.expander[0].label, 'project-guide.pdf, page 3')
+
+
+    def test_streamlit_shows_both_excerpts_from_fenced_answer(self):
+        from streamlit.testing.v1 import AppTest
+        meta = {'filename': 'project-guide.pdf', 'page': 3}
+        chunks = [Document(page_content='Deadline 15 March', metadata=meta),
+                  Document(page_content='Deadline requires approval', metadata=meta)]
+        db = app.get_vector_store(chunks, DeterministicEmbeddings())
+        model = FakeModel('```json\n{"answer":"15 March with approval","citations":["S1","S2"]}\n```')
+        at = AppTest.from_file(str(Path(app.__file__).resolve())).run()
+        at.session_state['pdf_index'] = db
+        with patch('langchain_google_genai.ChatGoogleGenerativeAI', return_value=model):
+            at.text_input[0].set_value('deadline').run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.expander), 1)
+        self.assertEqual(at.expander[0].label, 'project-guide.pdf, page 3')
+        excerpt = at.expander[0].text[0].value
+        self.assertIn('Deadline 15 March', excerpt)
+        self.assertIn('Deadline requires approval', excerpt)
 
 
 if __name__ == '__main__':
