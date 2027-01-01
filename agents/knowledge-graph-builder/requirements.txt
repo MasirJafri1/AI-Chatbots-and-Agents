@@ -1,0 +1,4 @@
+networkx>=3.4.2,<4
+requests>=2.32,<3
+streamlit>=1.45,<2
+streamlit-agraph==0.0.45

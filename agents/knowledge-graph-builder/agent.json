@@ -1,0 +1,5 @@
+{
+  "name": "Knowledge Graph Builder",
+  "description": "Explore entities and directed relationships backed by quotes from your text.",
+  "entrypoint": "app.py"
+}
