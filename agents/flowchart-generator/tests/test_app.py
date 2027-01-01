@@ -201,6 +201,44 @@ class BranchReadingTest(unittest.TestCase):
         self.assertEqual([e for e in edges if e.startswith("alt1")], ["alt1 --> finish"])
         self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
 
+    def test_negative_decision_branches_rejoin_at_shared_step(self):
+        source = flowchart.generate(
+            "If not approved, notify the reviewer. Otherwise, archive the request. "
+            "In either case, log the attempt."
+        )
+        edges = [line.strip() for line in source.splitlines() if "-->" in line]
+        self.assertIn("d1 -->|Yes| yes1", edges)
+        self.assertIn("d1 -->|No| alt1", edges)
+        self.assertEqual([e for e in edges if e.startswith("yes1")], ["yes1 --> s2"])
+        self.assertEqual([e for e in edges if e.startswith("alt1")], ["alt1 --> s2"])
+        self.assertIn('s2["In either case, log the attempt"]', source)
+        self.assertIn("s2 --> finish", edges)
+
+    def test_negative_decision_rejoins_without_explicit_else_when_shared(self):
+        source = flowchart.generate("If not approved, notify the reviewer. In either case, log the attempt.")
+        self.assertIn("yes1 --> s2", source)
+        self.assertIn("d1 -->|No| s2", source)
+        self.assertNotIn("yes1 --> finish", source)
+
+    def test_negative_decision_respects_explicit_stop_on_either_branch(self):
+        for description, stop_edge, continue_edge in (
+            ("If not approved, stop. Otherwise, archive it. Log the attempt.",
+             "d1 -->|Yes| finish", "alt1 --> s2"),
+            ("If not approved, notify the reviewer. Otherwise, stop. Log the attempt.",
+             "d1 -->|No| finish", "yes1 --> s2"),
+        ):
+            with self.subTest(description=description):
+                source = flowchart.generate(description)
+                self.assertIn(stop_edge, source)
+                self.assertIn(continue_edge, source)
+
+    def test_loop_after_negative_decision_uses_previous_decision(self):
+        source = flowchart.generate(
+            "If not approved, stop. Otherwise, continue. While records remain, retry."
+        )
+        self.assertIn("l2 -->|again| d1", source)
+        self.assertNotIn("l2 -->|again| l2", source)
+
     def test_a_loop_after_a_stopping_decision_repeats_that_decision(self):
         source = flowchart.generate(
             "If the form is valid, submit it; otherwise, stop. While the queue is not empty, retry."
