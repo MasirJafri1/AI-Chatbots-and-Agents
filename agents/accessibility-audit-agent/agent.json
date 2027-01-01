@@ -1,0 +1,5 @@
+{
+  "name": "AI Web Accessibility Audit Agent",
+  "description": "Audits HTML documents deterministically for common accessibility issues and optionally adds LLM-powered explanations and remediation suggestions.",
+  "entrypoint": "app.py"
+}
