@@ -22,7 +22,7 @@ streamlit run app.py
 
 Enter a Groq key in the app's password field and a supported public URL. No .env is required by the current implementation.
 
-Website URLs are loaded through `secure_fetch.py`: only public http and https addresses are fetched, TLS certificates are verified, redirects are revalidated, and downloads are time and size capped with textual content types only. Private, loopback and link local destinations are rejected.
+Website URLs are loaded through `secure_fetch.py`: only public http and https addresses are fetched, percent encoded hostnames are rejected, each connection is pinned to a validated address so DNS rebinding cannot swap in a private target after validation, TLS certificates are verified against the original hostname, redirects are revalidated with their bodies closed before the next hop, and downloads are time and size capped with textual content types only. Private, loopback and link local destinations are rejected.
 
 ## Validation
 

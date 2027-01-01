@@ -4,11 +4,18 @@ Standard library only. Every URL, including each redirect target, is
 validated before any request is made:
 
 * only ``http`` and ``https`` schemes, with no embedded credentials
-* the hostname must resolve, and every resolved address must be a public
-  unicast address (private, loopback, link local, multicast, reserved and
-  unspecified addresses are rejected, which blocks SSRF targets such as
-  cloud metadata endpoints)
-* TLS certificates are verified with the default SSL context
+* percent encoded hostnames are rejected, so an encoded IP literal cannot
+  slip past the address checks in a form the HTTP client later decodes
+* the hostname is resolved once per hop and every resolved address must be
+  a public unicast address (private, loopback, link local, multicast,
+  reserved and unspecified addresses are rejected, which blocks SSRF
+  targets such as cloud metadata endpoints)
+* the TCP connection is pinned to one of those validated addresses, so a
+  second DNS answer cannot rebind the request to a private address after
+  validation; for https the TLS handshake still uses the original hostname
+  for SNI and certificate verification, and the Host header keeps the
+  original hostname
+* redirect response bodies are closed before the next hop is requested
 * requests time out, downloads are size capped, and only textual content
   types are accepted
 
@@ -18,18 +25,15 @@ such as resolved addresses are never included.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
+import re
 import socket
 import ssl
+import time
+from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import (
-    HTTPRedirectHandler,
-    HTTPSHandler,
-    Request,
-    build_opener,
-)
 
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 10
@@ -39,7 +43,13 @@ ALLOWED_CONTENT_TYPES = {
     "text/plain",
     "application/xhtml+xml",
 }
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _BLOCKED_HOSTNAMES = {"localhost"}
+# Numeric host forms that inet_aton style parsers accept as IPv4 addresses,
+# such as 2130706433, 0x7f000001, 0177.0.0.1 and 127.1.
+_NUMERIC_HOST_RE = re.compile(
+    r"^(0[xX][0-9a-fA-F]+|[0-9]+)(\.(0[xX][0-9a-fA-F]+|[0-9]+))*$"
+)
 
 
 class UnsafeURLError(ValueError):
@@ -50,23 +60,70 @@ class WebsiteFetchError(RuntimeError):
     """The website could not be loaded safely."""
 
 
+@dataclass(frozen=True)
+class _ValidatedTarget:
+    """A URL plus the exact addresses its connection may use."""
+
+    url: str
+    scheme: str
+    hostname: str  # ASCII (IDNA) hostname for Host header and TLS SNI
+    port: int
+    path: str  # request target, path plus query
+    # (family, sockaddr) pairs, every address already checked public.
+    addresses: tuple
+
+
 def _default_resolver(hostname: str, port: int):
     return socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
 
 
-def validate_public_url(url: str, resolver=None) -> str:
-    """Return ``url`` if it is safe to fetch, else raise UnsafeURLError."""
+def _normalise_hostname(raw_hostname: str) -> str:
+    if "%" in raw_hostname:
+        # A percent encoded hostname such as %31%32%37.0.0.1 is not a valid
+        # DNS name, and some clients decode it back to an IP literal after
+        # validation. Reject it outright instead of guessing at decoding.
+        raise UnsafeURLError("That website address is not allowed.")
+    hostname = raw_hostname.rstrip(".").lower()
+    if not hostname:
+        raise UnsafeURLError("Please enter a valid website URL.")
+    try:
+        return hostname.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        raise UnsafeURLError("Please enter a valid website URL.") from None
+
+
+def _literal_addresses(hostname: str, port: int):
+    """Return address pairs if hostname is an IP literal, else None."""
+    try:
+        literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal = None
+    if literal is None and _NUMERIC_HOST_RE.match(hostname):
+        try:
+            literal = ipaddress.ip_address(socket.inet_aton(hostname))
+        except OSError:
+            literal = None
+    if literal is None:
+        return None
+    if isinstance(literal, ipaddress.IPv6Address):
+        return ((socket.AF_INET6, (str(literal), port, 0, 0)),)
+    return ((socket.AF_INET, (str(literal), port)),)
+
+
+def _validate_target(url: str, resolver=None) -> _ValidatedTarget:
     if not isinstance(url, str) or not url.strip():
         raise UnsafeURLError("Please enter a valid website URL.")
-    parsed = urlparse(url.strip())
+    cleaned = url.strip()
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in cleaned):
+        raise UnsafeURLError("Please enter a valid website URL.")
+    parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"}:
         raise UnsafeURLError("Only http and https website URLs are supported.")
     if parsed.username or parsed.password:
         raise UnsafeURLError("Website URLs with embedded credentials are not supported.")
-    hostname = parsed.hostname
-    if not hostname:
+    if not parsed.hostname:
         raise UnsafeURLError("Please enter a valid website URL.")
-    hostname = hostname.rstrip(".").lower()
+    hostname = _normalise_hostname(parsed.hostname)
     if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(".localhost"):
         raise UnsafeURLError("That website address is not allowed.")
     try:
@@ -74,30 +131,33 @@ def validate_public_url(url: str, resolver=None) -> str:
     except ValueError:
         raise UnsafeURLError("Please enter a valid website URL.") from None
 
-    # Literal IP hosts are checked directly without DNS.
-    try:
-        literal = ipaddress.ip_address(hostname)
-    except ValueError:
-        literal = None
-    if literal is not None:
-        addresses = [literal]
-    else:
+    addresses = _literal_addresses(hostname, port)
+    if addresses is None:
         resolve = resolver or _default_resolver
         try:
             infos = resolve(hostname, port)
         except (OSError, UnicodeError):
             raise WebsiteFetchError("That website could not be reached.") from None
-        addresses = []
+        collected = []
+        seen = set()
         for info in infos:
-            sockaddr = info[4]
             try:
-                addresses.append(ipaddress.ip_address(sockaddr[0]))
+                family, sockaddr = info[0], info[4]
+                address = ipaddress.ip_address(sockaddr[0])
             except (ValueError, IndexError, TypeError):
                 continue
-        if not addresses:
+            key = (family, sockaddr)
+            if key not in seen:
+                seen.add(key)
+                collected.append((family, sockaddr, address))
+        if not collected:
             raise WebsiteFetchError("That website could not be reached.")
+        addresses = tuple((family, sockaddr) for family, sockaddr, _ in collected)
+        checked = [address for _, _, address in collected]
+    else:
+        checked = [ipaddress.ip_address(sockaddr[0]) for _, sockaddr in addresses]
 
-    for address in addresses:
+    for address in checked:
         if (
             address.is_private
             or address.is_loopback
@@ -108,24 +168,112 @@ def validate_public_url(url: str, resolver=None) -> str:
             or not address.is_global
         ):
             raise UnsafeURLError("That website address is not allowed.")
-    return url.strip()
+
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    return _ValidatedTarget(
+        url=cleaned,
+        scheme=parsed.scheme,
+        hostname=hostname,
+        port=port,
+        path=path,
+        addresses=addresses,
+    )
 
 
-class _ValidatingRedirectHandler(HTTPRedirectHandler):
-    """Validate every redirect target before following it."""
+def validate_public_url(url: str, resolver=None) -> str:
+    """Return ``url`` if it is safe to fetch, else raise UnsafeURLError."""
+    return _validate_target(url, resolver=resolver).url
 
-    def __init__(self, resolver=None):
-        super().__init__()
-        self._resolver = resolver
-        self.redirect_count = 0
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.redirect_count += 1
-        if self.redirect_count > MAX_REDIRECTS:
-            raise WebsiteFetchError("That website redirected too many times.")
-        target = urljoin(req.full_url, newurl)
-        validate_public_url(target, resolver=self._resolver)
-        return super().redirect_request(req, fp, code, msg, headers, target)
+class _PinnedResponse:
+    """An HTTP response whose close also closes its connection."""
+
+    def __init__(self, connection, response):
+        self._connection = connection
+        self._response = response
+        self.status = response.status
+        self.headers = response.headers
+
+    def read(self, amount=-1):
+        return self._response.read(amount)
+
+    def close(self):
+        try:
+            self._response.close()
+        finally:
+            self._connection.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+        return False
+
+
+def _host_header(target: _ValidatedTarget) -> str:
+    host = target.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    default_port = 443 if target.scheme == "https" else 80
+    if target.port != default_port:
+        host = f"{host}:{target.port}"
+    return host
+
+
+def _open_pinned(target: _ValidatedTarget, timeout: float, ssl_context=None):
+    """Connect only to a validated address, keeping TLS hostname checks.
+
+    The socket is opened against the pinned IP from validation, so DNS is
+    never consulted again for this hop. For https the socket is wrapped
+    with ``server_hostname`` set to the original hostname, which drives
+    both SNI and certificate hostname verification.
+    """
+    context = ssl_context
+    if target.scheme == "https" and context is None:
+        context = ssl.create_default_context()
+    last_error = None
+    for family, sockaddr in target.addresses:
+        raw_socket = None
+        try:
+            raw_socket = socket.socket(family, socket.SOCK_STREAM)
+            raw_socket.settimeout(timeout)
+            raw_socket.connect(sockaddr)
+            sock = raw_socket
+            if target.scheme == "https":
+                sock = context.wrap_socket(
+                    raw_socket, server_hostname=target.hostname
+                )
+            connection = http.client.HTTPConnection(
+                target.hostname, target.port, timeout=timeout
+            )
+            connection.sock = sock
+            connection.putrequest(
+                "GET", target.path, skip_host=True, skip_accept_encoding=True
+            )
+            connection.putheader("Host", _host_header(target))
+            connection.putheader(
+                "User-Agent", "AI-Chatbots-and-Agents web-video-summarizer"
+            )
+            connection.putheader(
+                "Accept", "text/html, text/plain, application/xhtml+xml"
+            )
+            connection.putheader("Connection", "close")
+            connection.endheaders()
+            response = connection.getresponse()
+            return _PinnedResponse(connection, response)
+        except (OSError, ssl.SSLError, http.client.HTTPException) as error:
+            last_error = error
+            if raw_socket is not None:
+                try:
+                    raw_socket.close()
+                except OSError:
+                    pass
+    raise WebsiteFetchError(
+        "That website could not be reached securely."
+    ) from last_error
 
 
 class _TextExtractor(HTMLParser):
@@ -166,44 +314,58 @@ def _decode(body: bytes, content_type: str) -> str:
         return body.decode("utf-8", errors="replace")
 
 
-def fetch_website_text(url: str, *, resolver=None, opener=None) -> str:
+def fetch_website_text(url: str, *, resolver=None, transport=None) -> str:
     """Fetch a public website and return its readable text.
 
-    ``resolver`` and ``opener`` are injectable so tests can run fully
-    offline with mocked DNS and HTTP responses.
+    ``resolver`` and ``transport`` are injectable so tests can run fully
+    offline. A transport receives the validated target, whose addresses
+    are the only ones it may connect to, plus the remaining timeout, and
+    returns a response with ``status``, ``headers``, ``read`` and
+    ``close``. The default transport pins the connection to a validated
+    address as described in the module docstring.
     """
-    safe_url = validate_public_url(url, resolver=resolver)
-    if opener is None:
-        opener = build_opener(
-            _ValidatingRedirectHandler(resolver=resolver),
-            HTTPSHandler(context=ssl.create_default_context()),
-        )
-    request = Request(
-        safe_url,
-        headers={
-            "User-Agent": "AI-Chatbots-and-Agents web-video-summarizer",
-            "Accept": "text/html, text/plain, application/xhtml+xml",
-        },
-    )
-    try:
-        with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-            # Final URL after redirects is revalidated as defence in depth.
-            final_url = response.geturl() if hasattr(response, "geturl") else safe_url
-            validate_public_url(final_url, resolver=resolver)
+    open_target = transport or _open_pinned
+    deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+    current_url = url
+    redirects = 0
+    while True:
+        target = _validate_target(current_url, resolver=resolver)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise WebsiteFetchError("That website could not be reached securely.")
+        response = open_target(target, remaining)
+        try:
+            if response.status in _REDIRECT_STATUSES:
+                location = ""
+                if response.headers is not None:
+                    location = response.headers.get("Location", "") or ""
+                if not location:
+                    raise WebsiteFetchError("That website could not be loaded.")
+                redirects += 1
+                if redirects > MAX_REDIRECTS:
+                    raise WebsiteFetchError("That website redirected too many times.")
+                current_url = urljoin(target.url, location)
+                # The finally block closes this redirect body and its
+                # connection before the next hop is requested.
+                continue
+            if not 200 <= response.status < 300:
+                raise WebsiteFetchError("That website could not be loaded.")
             content_type = ""
-            headers = getattr(response, "headers", None)
-            if headers is not None:
-                content_type = headers.get("Content-Type", "") or ""
+            if response.headers is not None:
+                content_type = response.headers.get("Content-Type", "") or ""
             media_type = content_type.split(";")[0].strip().lower()
             if media_type not in ALLOWED_CONTENT_TYPES:
                 raise WebsiteFetchError("That website did not return readable text.")
             body = response.read(MAX_DOWNLOAD_BYTES + 1)
-    except (UnsafeURLError, WebsiteFetchError):
-        raise
-    except HTTPError:
-        raise WebsiteFetchError("That website could not be loaded.") from None
-    except (URLError, TimeoutError, OSError, ssl.SSLError):
-        raise WebsiteFetchError("That website could not be reached securely.") from None
+        except (UnsafeURLError, WebsiteFetchError):
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException):
+            raise WebsiteFetchError(
+                "That website could not be reached securely."
+            ) from None
+        finally:
+            response.close()
+        break
 
     if len(body) > MAX_DOWNLOAD_BYTES:
         raise WebsiteFetchError("That website page is too large to summarize.")
