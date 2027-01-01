@@ -2,7 +2,11 @@
 
 What changed, and why?
 
-Related issue: # (use Closes # when this resolves the issue)
+Closes #
+
+Event participation (ECWoC / WOCS / both / neither):
+
+Replace the placeholder with your assigned issue number. Maintainers verify registration and final labels before merging.
 
 ## Agent / scope
 
