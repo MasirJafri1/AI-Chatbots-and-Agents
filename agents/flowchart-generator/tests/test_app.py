@@ -176,11 +176,29 @@ class BranchReadingTest(unittest.TestCase):
 
     def test_a_standalone_if_not_is_a_decision_of_its_own(self):
         source = flowchart.generate("If not authenticated, redirect to login. Show the dashboard.")
-        # "If not authenticated" carries its own condition, so it is a decision
-        # and the redirect is its No branch.
+        # "If not authenticated" carries its own condition, so the redirect is
+        # what the condition sends you to, and the rest of the process is what
+        # happens when it does not hold.
         self.assertIn('d1{"If not authenticated?"}', source)
-        self.assertIn('alt1["redirect to login"]', source)
+        self.assertIn('yes1["redirect to login"]', source)
+        self.assertIn("d1 -->|Yes| yes1", source)
+        self.assertIn("yes1 --> finish", source)
+        self.assertIn("d1 -->|No| s2", source)
         self.assertIn('s2["Show the dashboard"]', source)
+        self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
+
+    def test_a_negative_condition_keeps_its_branches_apart(self):
+        source = flowchart.generate(
+            "If not authenticated, redirect to login. Otherwise, show dashboard."
+        )
+        self.assertIn('yes1["redirect to login"]', source)
+        self.assertIn('alt1["show dashboard"]', source)
+        self.assertIn("d1 -->|Yes| yes1", source)
+        self.assertIn("d1 -->|No| alt1", source)
+        # Each branch runs only its own action: neither reaches the other's.
+        edges = [line.strip() for line in source.splitlines() if "-->" in line]
+        self.assertEqual([e for e in edges if e.startswith("yes1")], ["yes1 --> finish"])
+        self.assertEqual([e for e in edges if e.startswith("alt1")], ["alt1 --> finish"])
         self.assertEqual(flowchart.validate_mermaid(source), (True, "ok"))
 
     def test_a_loop_after_a_stopping_decision_repeats_that_decision(self):

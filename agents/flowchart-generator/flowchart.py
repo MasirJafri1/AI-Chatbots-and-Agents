@@ -64,6 +64,9 @@ class Step:
     kind: str  # "action", "decision" or "loop"
     text: str
     otherwise: str = ""
+    # The action a decision takes when its condition holds, for a condition
+    # that carries its own action ("If not authenticated, redirect to login").
+    yes: str = ""
 
 
 @dataclass
@@ -132,7 +135,7 @@ def classify(clause: str) -> Step:
             # "If not authenticated, redirect to login" carries its own
             # condition, so it is a decision whose No branch does the action.
             condition, _, action = stripped.partition(",")
-            return Step("decision", _clean(condition), _clean(action) or _STOP)
+            return Step("decision", _clean(condition), "", _clean(action) or _STOP)
         # "Otherwise ..." and "If not, ..." belong to the decision before them,
         # so they are carried as an action and folded in by build_steps.
         return Step("action", _clean(clause))
@@ -164,7 +167,7 @@ def build_steps(description: str) -> list[Step]:
             step.kind == "action"
             and steps
             and steps[-1].kind == "decision"
-            and _is_stop(steps[-1].otherwise)
+            and (_is_stop(steps[-1].otherwise) or not steps[-1].otherwise)
             and _starts_with_else_cue(clause)
         ):
             steps[-1].otherwise = _clean(_strip_else_cue(step.text)) or _STOP
@@ -193,7 +196,9 @@ def render(steps: list[Step]) -> str:
         node = ids[index - 1]
         if step.kind == "decision":
             lines.append(f'    {node}{{"{step.text}?"}}')
-            if not _is_stop(step.otherwise):
+            if step.yes and not _is_stop(step.yes):
+                lines.append(f'    yes{index}["{step.yes}"]')
+            if not _is_stop(step.otherwise) and step.otherwise:
                 lines.append(f'    alt{index}["{step.otherwise}"]')
         elif step.kind == "loop":
             lines.append(f'    {node}[/"{step.text}"/]')
@@ -209,6 +214,25 @@ def render(steps: list[Step]) -> str:
         if step.kind == "decision":
             if not linked_from_previous:
                 lines.append(f"    {previous} --> {node}")
+            if step.yes:
+                # The condition carries its own action, so that action is what
+                # the Yes branch does, and it ends there: the rest of the
+                # process is what happens when the condition does not hold.
+                if _is_stop(step.yes):
+                    lines.append(f"    {node} -->|Yes| finish")
+                else:
+                    lines.append(f"    {node} -->|Yes| yes{index}")
+                    lines.append(f"    yes{index} --> finish")
+                if _is_stop(step.otherwise):
+                    lines.append(f"    {node} -->|No| finish")
+                elif step.otherwise:
+                    lines.append(f"    {node} -->|No| alt{index}")
+                    lines.append(f"    alt{index} --> {following}")
+                else:
+                    lines.append(f"    {node} -->|No| {following}")
+                previous = following
+                linked_from_previous = True
+                continue
             # A branch that stops goes straight to the end instead of running
             # the steps written after the decision.
             yes_to = "finish" if _is_stop(_branch_action(step.text)) else following
