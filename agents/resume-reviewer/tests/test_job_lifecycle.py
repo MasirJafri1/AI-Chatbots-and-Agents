@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import os
 import tempfile
 import unittest
@@ -38,6 +39,9 @@ def _matches_condition(doc: dict, key: str, condition) -> bool:
                     return False
             elif op == "$lt":
                 if value is None or not (value < expected):
+                    return False
+            elif op == "$lte":
+                if value is None or not (value <= expected):
                     return False
             elif op == "$gte":
                 if value is None or not (value >= expected):
@@ -404,3 +408,75 @@ class JobLifecycleIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("https://openrouter.ai", sanitized)
         self.assertNotIn("tok123", sanitized)
         self.assertNotIn("sk-abc123", sanitized)
+
+    def test_get_openai_client_disables_sdk_retries(self):
+        with (
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}),
+            patch.object(workers, "OpenAI") as openai_cls,
+        ):
+            workers.get_openai_client()
+
+        openai_cls.assert_called_once()
+        self.assertEqual(openai_cls.call_args.kwargs["max_retries"], 0)
+
+    async def test_stale_processing_job_is_reclaimed_and_respects_remaining_attempt_budget(self):
+        job_id = await self._seed_job(JOB_STATUS_PROCESSING, attempts=1)
+        self.collection.docs[job_id]["processing_started_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=600)
+        )
+        pdf_path = self._create_pdf_file()
+
+        request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+        ai_client = MagicMock()
+        ai_client.chat.completions.create.side_effect = APITimeoutError(request=request)
+
+        with (
+            patch.object(workers, "files_collection", self.collection),
+            patch.object(
+                workers, "convert_from_path", return_value=[Image.new("RGB", (10, 10))]
+            ),
+            patch.object(workers, "get_openai_client", return_value=ai_client),
+        ):
+            await workers.process_file(str(job_id), str(pdf_path))
+
+        doc = self.collection.docs[job_id]
+        self.assertEqual(doc["status"], JOB_STATUS_FAILED)
+        self.assertEqual(doc["attempts"], 3)
+        self.assertEqual(ai_client.chat.completions.create.call_count, 2)
+
+    async def test_exhausted_stale_processing_job_is_marked_failed_without_running(self):
+        job_id = await self._seed_job(JOB_STATUS_PROCESSING, attempts=3)
+        self.collection.docs[job_id]["processing_started_at"] = (
+            datetime.now(timezone.utc) - timedelta(seconds=600)
+        )
+        pdf_path = self._create_pdf_file()
+        convert_mock = MagicMock()
+
+        with (
+            patch.object(workers, "files_collection", self.collection),
+            patch.object(workers, "convert_from_path", convert_mock),
+        ):
+            await workers.process_file(str(job_id), str(pdf_path))
+
+        convert_mock.assert_not_called()
+        doc = self.collection.docs[job_id]
+        self.assertEqual(doc["status"], JOB_STATUS_FAILED)
+        self.assertEqual(doc["error"], "Maximum processing attempts exceeded.")
+
+    async def test_rq_failure_callback_marks_processing_job_failed(self):
+        job_id = await self._seed_job(JOB_STATUS_PROCESSING, attempts=1)
+        fake_job = SimpleNamespace(args=(str(job_id), "/tmp/resume.pdf"))
+
+        with patch.object(workers, "files_collection", self.collection):
+            workers.handle_job_failure(
+                fake_job,
+                None,
+                RuntimeError,
+                RuntimeError("Worker killed during processing"),
+                None,
+            )
+            await asyncio.sleep(0)
+
+        doc = self.collection.docs[job_id]
+        self.assertEqual(doc["status"], JOB_STATUS_FAILED)
+        self.assertEqual(doc["stage"], "failed")

@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import Field
 from typing import NotRequired, Optional, TypedDict
 from pymongo.asynchronous.collection import AsyncCollection
@@ -67,6 +68,7 @@ class FileSchema(TypedDict):
     stage: NotRequired[Optional[str]]
     error: NotRequired[Optional[str]]
     attempts: NotRequired[int]
+    processing_started_at: NotRequired[Optional[datetime]]
 
 
 COLLECTION_NAME = "files"

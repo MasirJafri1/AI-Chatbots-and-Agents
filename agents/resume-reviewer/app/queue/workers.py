@@ -1,5 +1,7 @@
 import asyncio
 import base64
+from datetime import datetime, timedelta, timezone
+import inspect
 import logging
 import os
 import re
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_JOB_ATTEMPTS = 3
 DEFAULT_RETRY_BACKOFF_SECONDS = 1.0
 DEFAULT_AI_TIMEOUT_SECONDS = 60.0
+DEFAULT_JOB_LEASE_SECONDS = 300.0
 RECOVERABLE_HTTP_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 MAX_ERROR_MESSAGE_LENGTH = 240
 
@@ -90,6 +93,13 @@ def get_ai_timeout_seconds() -> float:
         "AI_REQUEST_TIMEOUT_SECONDS", DEFAULT_AI_TIMEOUT_SECONDS
     )
     return value if value > 0 else DEFAULT_AI_TIMEOUT_SECONDS
+
+
+def get_job_lease_seconds() -> float:
+    value = _read_non_negative_float_env(
+        "JOB_LEASE_SECONDS", DEFAULT_JOB_LEASE_SECONDS
+    )
+    return value if value > 0 else DEFAULT_JOB_LEASE_SECONDS
 
 
 def sanitize_error_message(
@@ -158,6 +168,7 @@ def get_openai_client() -> OpenAI:
         base_url="https://openrouter.ai/api/v1",
         api_key=api_key,
         timeout=get_ai_timeout_seconds(),
+        max_retries=0,
     )
 
 
@@ -169,7 +180,7 @@ def encode_image(image_path):
 async def _update_stage(object_id: ObjectId, stage: str) -> None:
     await files_collection.update_one(
         {"_id": object_id, "status": JOB_STATUS_PROCESSING},
-        {"$set": {"stage": stage}},
+        {"$set": {"stage": stage, "processing_started_at": datetime.now(timezone.utc)}},
     )
 
 
@@ -236,6 +247,7 @@ async def _request_ai_review_with_retries(
     images_base64: list[str],
     max_attempts: int,
     backoff_seconds: float,
+    remaining_attempts: int | None = None,
 ) -> str:
     messages = [
         {
@@ -277,7 +289,8 @@ async def _request_ai_review_with_retries(
         },
     ]
 
-    for attempt in range(1, max_attempts + 1):
+    attempt_budget = max(1, remaining_attempts if remaining_attempts is not None else max_attempts)
+    for attempt in range(1, attempt_budget + 1):
         try:
             result = client.chat.completions.create(
                 model="google/gemini-2.5-flash",
@@ -300,23 +313,29 @@ async def _request_ai_review_with_retries(
             ) from exc
         except Exception as exc:
             if _is_recoverable_ai_error(exc):
-                if attempt < max_attempts:
+                if attempt < attempt_budget:
                     logger.warning(
                         "Recoverable AI error on attempt %s/%s for job %s; retrying",
                         attempt,
-                        max_attempts,
+                        attempt_budget,
                         object_id,
                     )
                     await files_collection.update_one(
                         {"_id": object_id, "status": JOB_STATUS_PROCESSING},
-                        {"$set": {"stage": "retrying_ai"}, "$inc": {"attempts": 1}},
+                        {
+                            "$set": {
+                                "stage": "retrying_ai",
+                                "processing_started_at": datetime.now(timezone.utc),
+                            },
+                            "$inc": {"attempts": 1},
+                        },
                     )
                     if backoff_seconds > 0:
                         await asyncio.sleep(backoff_seconds * attempt)
                     continue
                 logger.warning(
-                    "AI review exhausted %s attempts for job %s",
-                    max_attempts,
+                    "AI review exhausted %s remaining attempts for job %s",
+                    attempt_budget,
                     object_id,
                     exc_info=True,
                 )
@@ -334,6 +353,33 @@ async def _request_ai_review_with_retries(
     raise _PermanentJobError("AI review failed after maximum retry attempts.")
 
 
+def handle_job_failure(job, connection, exc_type, exc_value, traceback) -> None:
+    """RQ on_failure callback to prevent crashed or timed-out jobs from staying in processing."""
+    args = getattr(job, "args", None) if job is not None else None
+    if not args:
+        return
+    raw_id = str(args[0])
+    if not ObjectId.is_valid(raw_id):
+        return
+
+    object_id = ObjectId(raw_id)
+    message = (
+        sanitize_error_message(exc_value)
+        if exc_value is not None
+        else "Job failed due to unexpected worker termination."
+    )
+
+    async def _fail():
+        await _mark_failed(object_id, message)
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(_fail())
+    else:
+        asyncio.ensure_future(_fail())
+
+
 async def process_file(id: str, file_path: str):
     if not ObjectId.is_valid(id):
         logger.warning("Ignoring job with invalid ObjectId: %s", id)
@@ -342,44 +388,76 @@ async def process_file(id: str, file_path: str):
     object_id = ObjectId(id)
     max_attempts = get_max_job_attempts()
     backoff_seconds = get_retry_backoff_seconds()
+    now = datetime.now(timezone.utc)
+    stale_before = now - timedelta(seconds=get_job_lease_seconds())
 
-    claim_result = await files_collection.update_one(
-        {
-            "_id": object_id,
-            "status": {"$in": [JOB_STATUS_SAVING, JOB_STATUS_QUEUED]},
-            "$or": [
-                {"attempts": {"$lt": max_attempts}},
-                {"attempts": {"$exists": False}},
-            ],
-        },
-        {
-            "$set": {
-                "status": JOB_STATUS_PROCESSING,
-                "stage": "converting_to_images",
-                "error": None,
-            },
-            "$inc": {"attempts": 1},
-        },
-    )
-    if not _was_modified(claim_result):
-        await files_collection.update_one(
+    try:
+        claim_result = await files_collection.update_one(
             {
                 "_id": object_id,
-                "status": {"$in": [JOB_STATUS_SAVING, JOB_STATUS_QUEUED]},
-                "attempts": {"$gte": max_attempts},
+                "$or": [
+                    {
+                        "status": {"$in": [JOB_STATUS_SAVING, JOB_STATUS_QUEUED]},
+                        "$or": [
+                            {"attempts": {"$lt": max_attempts}},
+                            {"attempts": {"$exists": False}},
+                        ],
+                    },
+                    {
+                        "status": JOB_STATUS_PROCESSING,
+                        "processing_started_at": {"$lte": stale_before},
+                        "$or": [
+                            {"attempts": {"$lt": max_attempts}},
+                            {"attempts": {"$exists": False}},
+                        ],
+                    },
+                ],
             },
             {
                 "$set": {
-                    "status": JOB_STATUS_FAILED,
-                    "stage": "failed",
-                    "error": "Maximum processing attempts exceeded.",
-                }
+                    "status": JOB_STATUS_PROCESSING,
+                    "stage": "converting_to_images",
+                    "error": None,
+                    "processing_started_at": now,
+                },
+                "$inc": {"attempts": 1},
             },
         )
-        logger.info("Skipping job %s; already claimed, terminal, or exhausted", id)
-        return
+        if not _was_modified(claim_result):
+            await files_collection.update_one(
+                {
+                    "_id": object_id,
+                    "$or": [
+                        {"status": {"$in": [JOB_STATUS_SAVING, JOB_STATUS_QUEUED]}},
+                        {
+                            "status": JOB_STATUS_PROCESSING,
+                            "processing_started_at": {"$lte": stale_before},
+                        },
+                    ],
+                    "attempts": {"$gte": max_attempts},
+                },
+                {
+                    "$set": {
+                        "status": JOB_STATUS_FAILED,
+                        "stage": "failed",
+                        "error": "Maximum processing attempts exceeded.",
+                    }
+                },
+            )
+            logger.info("Skipping job %s; already claimed, terminal, or exhausted", id)
+            return
 
-    try:
+        find_one_result = files_collection.find_one({"_id": object_id})
+        claimed_doc = (
+            await find_one_result
+            if inspect.isawaitable(find_one_result)
+            else find_one_result
+        )
+        current_attempts = (
+            claimed_doc.get("attempts", 1) if isinstance(claimed_doc, dict) else 1
+        )
+        remaining_attempts = max(1, max_attempts - current_attempts + 1)
+
         images = _convert_pdf_to_images(object_id, file_path)
         await _update_stage(object_id, "analyzing")
 
@@ -401,6 +479,7 @@ async def process_file(id: str, file_path: str):
             images_base64=images_base64,
             max_attempts=max_attempts,
             backoff_seconds=backoff_seconds,
+            remaining_attempts=remaining_attempts,
         )
 
         await files_collection.update_one(

@@ -5,7 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from bson import ObjectId
 from fastapi.testclient import TestClient
@@ -114,7 +114,11 @@ class UploadPipelineTests(unittest.TestCase):
         mock_collection.insert_one.assert_awaited_once()
         mock_collection.update_one.assert_awaited_once()
         mock_queue.enqueue.assert_called_once_with(
-            server.process_file, str(inserted_id), str(saved_path), job_id=f"resume-{inserted_id}"
+            server.process_file,
+            str(inserted_id),
+            str(saved_path),
+            job_id=f"resume-{inserted_id}",
+            on_failure=ANY,
         )
 
     def test_path_traversal_filename_cannot_escape_upload_dir(self):
@@ -315,7 +319,11 @@ class UploadPipelineTests(unittest.TestCase):
         self.assertEqual(len(saved_files), 1)
         self.assertEqual(saved_files[0].read_bytes(), SYNTHETIC_PDF)
         mock_queue.enqueue.assert_called_once_with(
-            server.process_file, str(inserted_id), str(saved_files[0]), job_id=f"resume-{inserted_id}"
+            server.process_file,
+            str(inserted_id),
+            str(saved_files[0]),
+            job_id=f"resume-{inserted_id}",
+            on_failure=ANY,
         )
         mock_collection.delete_one.assert_not_called()
 

@@ -5,6 +5,7 @@ from tempfile import SpooledTemporaryFile
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import FastAPI, HTTPException, Path, UploadFile
+from rq import Callback
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -15,7 +16,7 @@ from .db.collections.files import (
     files_collection,
 )
 from .queue.q import q
-from .queue.workers import process_file
+from .queue.workers import handle_job_failure, process_file
 from .utils.file import (
     UploadValidationError, cleanup_file, get_max_upload_size, save_upload_file,
 )
@@ -167,7 +168,13 @@ async def upload_file(file: UploadFile):
     # a committed enqueue whose acknowledgement was lost.
     job_id = f"resume-{db_files.inserted_id}"
     try:
-        q.enqueue(process_file, str(db_files.inserted_id), str(saved_path), job_id=job_id)
+        q.enqueue(
+            process_file,
+            str(db_files.inserted_id),
+            str(saved_path),
+            job_id=job_id,
+            on_failure=Callback(handle_job_failure),
+        )
     except Exception as exc:
         try:
             stored_job = q.fetch_job(job_id)
