@@ -1,8 +1,8 @@
-# ECWoC solo-maintainer playbook
+# Winter events solo-maintainer playbook
 
 ## Set up the central project board (owner action)
 
-Use GitHub Projects, not a separate spreadsheet. On your GitHub profile, open Projects and create a Board project **AI Chatbots & Agents — ECWoC 2027**. Link this repository from its Projects tab. Use a private project if you prefer to keep triage decisions internal; repository issues and PRs remain public.
+Use GitHub Projects, not a separate spreadsheet. On your GitHub profile, open Projects and create a Board project **AI Chatbots & Agents — Winter of Code**. Link this repository from its Projects tab. Use a private project if you prefer to keep triage decisions internal; repository issues and PRs remain public.
 
 Configure Status options: Triage, Ready, In progress, In review, Done, Declined. Add views:
 
@@ -22,11 +22,12 @@ The repository's **Maintainer report** Actions workflow gives an automatic daily
 2. If duplicate, link the canonical issue, apply duplicate, and close as not planned if appropriate. If spam, reject or report it only after confirming. If legitimate, remove false-positive labels.
 3. If accepted, add accepted plus the relevant type and difficulty if appropriate; assign the chosen contributor and specify acceptance criteria. Do not assign multiple people to the same task unless intentionally collaborating.
 4. If declined, explain briefly and respectfully, label rejected, and close as not planned. Never use rejection labels for a user who withdraws voluntarily.
-5. Apply the exact ECWoC label `woc-2027` to starter issues (automatically added when `good first issue` is applied). Confirm the relevant event scope and contribution period before assignment. Do not promise points for merely opening an issue.
+5. Apply `woc-2027` and `wocs` to eligible shared issues, along with exactly one of `level 1`, `level 2` or `level 3`. Contributors can request assignment with `/claim` or release their own assignment with `/unclaim`. Verify registration and contribution dates before merging; do not promise points for merely opening an issue.
 
-## ECWoC maintainer checklist
+## Winter event maintainer checklist
 
-- [ ] Verify open starter issues carry `woc-2027` and `good first issue`.
+- [ ] Verify approved shared issues carry `woc-2027`, `wocs` and one difficulty label; use `good first issue` for beginner-friendly tasks.
+- [ ] Verify event PR labels and participant eligibility before merge.
 - [ ] Check that a new contributor can follow CONTRIBUTING.md on a fresh machine.
 - [ ] Coordinate review windows with assigned mentors before contributions open.
 

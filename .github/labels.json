@@ -52,6 +52,26 @@
   {
     "name": "woc-2027",
     "color": "6f42c1",
-    "description": "Official ECWoC 2027 starter-issue tag from maintainer checklist"
+    "description": "ECWoC 2027 event issue and PR tracking label"
+  },
+  {
+    "name": "wocs",
+    "color": "1d76db",
+    "description": "Winter of Code Social contribution tracking"
+  },
+  {
+    "name": "level 1",
+    "color": "c2e0c6",
+    "description": "Beginner contribution; WOCS 2 points"
+  },
+  {
+    "name": "level 2",
+    "color": "fbca04",
+    "description": "Intermediate contribution; WOCS 5 points"
+  },
+  {
+    "name": "level 3",
+    "color": "d93f0b",
+    "description": "Advanced contribution; WOCS 11 points"
   }
 ]

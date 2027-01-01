@@ -1,5 +1,4 @@
 name: Sync repository labels
-
 on:
   push:
     branches: [main]
@@ -7,24 +6,42 @@ on:
       - '.github/labels.json'
       - '.github/workflows/sync-labels.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
   issues: write
-
+  pull-requests: write
 concurrency:
   group: repository-label-sync
   cancel-in-progress: false
-
 jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Test metadata automation
+        run: node --test .github/scripts/winter-events.test.cjs
+      - name: Rename legacy levels without losing associations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for level in 1 2 3; do
+            old="ECWoC27-L$level"
+            new="level $level"
+            labels=$(gh label list --limit 1000 --json name --jq '.[].name')
+            if grep -Fxq "$old" <<< "$labels"; then
+              if grep -Fxq "$new" <<< "$labels"; then
+                echo "::error::Both $old and $new exist; reconcile their associations before retrying."
+                exit 1
+              fi
+              gh label edit "$old" --name "$new"
+            fi
+          done
       - name: Create or update managed labels
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,13 +52,36 @@ jobs:
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force
           done
-      - name: Backfill ECWoC tag on existing open starter issues
+      - name: Retire redundant ECWoC27 label
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh issue list --state open --label "good first issue" --limit 1000 --json number --jq '.[].number' |
+          labels=$(gh label list --limit 1000 --json name --jq '.[].name')
+          if grep -Fxq ECWoC27 <<< "$labels"; then
+            items=$(gh api --paginate "repos/$GH_REPO/issues?state=all&labels=ECWoC27&per_page=100" --jq '.[].number')
+            while read -r number; do
+              [[ -z "$number" ]] && continue
+              gh api --method POST "repos/$GH_REPO/issues/$number/labels" -f 'labels[]=woc-2027' >/dev/null
+            done <<< "$items"
+            gh label delete ECWoC27 --yes
+          fi
+      - name: Backfill open shared event issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          items=$(for label in 'woc-2027' 'wocs'; do gh issue list --state open --label "$label" --limit 1000 --json number --jq '.[].number'; done | sort -un)
           while read -r number; do
-            gh issue edit "$number" --add-label "woc-2027"
-          done
+            [[ -z "$number" ]] && continue
+            gh issue edit "$number" --add-label "woc-2027,wocs"
+          done <<< "$items"
+      - name: Check existing open pull requests
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const {labelPR} = require("./.github/scripts/winter-events.cjs");
+            const prs = await github.paginate(github.rest.pulls.list, {...context.repo, state: "open", per_page: 100});
+            for (const pr of prs) await labelPR({github, context, core, number: pr.number});
