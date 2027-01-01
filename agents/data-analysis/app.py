@@ -180,7 +180,8 @@ def generate_visuals(df):
                         '1': 1, '0': 0
                     }
                     target_num = target.astype(str).str.strip().str.lower().map(mapping)
-            tmp_df = df[numeric_cols].copy()
+            predictor_cols = [c for c in numeric_cols if c != churn_col]
+            tmp_df = df[predictor_cols].copy()
             tmp_df['__churn__'] = target_num
             corrs = tmp_df.corr(numeric_only=True)['__churn__'].dropna()
             corrs = corrs.drop(labels='__churn__', errors='ignore')
