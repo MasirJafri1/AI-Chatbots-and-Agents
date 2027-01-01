@@ -1,10 +1,10 @@
 # Contributing
 
-Welcome! This repository is an independent-agent collection, participating in Elite Coders Winter of Code 2027 (ECWoC). Follow applicable event rules; no points or acceptance are guaranteed.
+Welcome! This repository is an independent-agent collection, participating in Elite Coders Winter of Code 2027 (ECWoC) and Winter of Code Social (WOCS). Follow applicable event rules; no points or acceptance are guaranteed.
 
 ## 1. Pick a task
 
-Browse [ECWoC starter issues](https://github.com/MasirJafri1/AI-Chatbots-and-Agents/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), especially those marked `good first issue`, and search existing issues and pull requests first. Do not start event work before the official contribution period begins and you receive assignment or approval. For a new agent, open a proposal explaining its use case, approach, dependencies, and why it differs from existing agents. Ask a maintainer to confirm scope before starting substantial work. For assigned event issues, follow event assignment rules; do not claim multiple issues unless permitted.
+Browse [shared winter event issues](https://github.com/MasirJafri1/AI-Chatbots-and-Agents/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), especially those marked `good first issue`, and search existing issues and pull requests first. Do not start event work before the official contribution period begins and you receive assignment or approval. Comment exactly `/claim` on an open, approved event issue to request automatic assignment. Wait for the bot to confirm; if the issue is assigned, choose another one. If the bot cannot assign you, ask a maintainer. Registration and event eligibility must be verified separately. For a new agent, open a proposal explaining its use case, approach, dependencies, and why it differs from existing agents. Ask a maintainer to confirm scope before starting substantial work. For assigned event issues, follow event assignment rules; do not claim multiple issues unless permitted.
 
 ## 2. Prepare your workspace
 
@@ -59,7 +59,7 @@ Add meaningful offline tests for new logic. Mock LLMs, APIs and databases. Tests
 
 ## 5. Submit
 
-Commit a focused change (e.g. `feat: add document classifier`), push your branch (`git push -u origin feat/my-agent`), and open a PR against upstream `main`. Link the related issue (use `Closes #123` when applicable). Include test output, setup instructions, sample inputs, and screenshots when UI changes.
+Commit a focused change (e.g. `feat: add document classifier`), push your branch (`git push -u origin feat/my-agent`), and open a PR against upstream `main`. Link the related issue (use `Closes #123` when applicable). Include test output, setup instructions, sample inputs, and screenshots when UI changes. Add a standalone line such as `Closes #123` to the PR description. Eligible event PRs receive `woc-2027`, `wocs` and one shared difficulty label (`level 1`, `level 2`, or `level 3`). Maintainers verify eligibility and final difficulty before merging; labels are not a guarantee of points.
 
 No secrets, virtual environments, model weights, personal data, caches, or generated application state. Use synthetic test data. Do not copy third-party code without compatible rights and attribution. Explain AI-generated work and personally verify it; bulk low-quality or duplicate submissions may be rejected. One issue/agent per PR unless agreed otherwise.
 

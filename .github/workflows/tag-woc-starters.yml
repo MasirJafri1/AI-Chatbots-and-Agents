@@ -1,4 +1,4 @@
-name: Tag ECWoC starter issues
+name: Tag shared winter starter issues
 on:
   issues:
     types: [opened, labeled]
@@ -7,14 +7,16 @@ permissions:
 jobs:
   tag:
     if: >-
-      (github.event.action == 'labeled' && github.event.label.name == 'good first issue') ||
-      (github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'good first issue'))
+      contains(github.event.issue.labels.*.name, 'woc-2027') ||
+      contains(github.event.issue.labels.*.name, 'wocs') ||
+      (github.event.issue.user.login == github.repository_owner &&
+      contains(github.event.issue.labels.*.name, 'good first issue'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Add WOC 2027 label
+      - name: Apply shared event labels
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-        run: gh issue edit "$ISSUE_NUMBER" --add-label "woc-2027"
+        run: gh issue edit "$ISSUE_NUMBER" --add-label "woc-2027,wocs"

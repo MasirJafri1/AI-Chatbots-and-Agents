@@ -10,10 +10,12 @@ Labels are maintained in [`.github/labels.json`](../.github/labels.json). The **
 | Contribution type | bug, enhancement, documentation, new agent, testing, refactor, dependencies, security |
 | Triage | needs triage, question, duplicate, invalid, wontfix |
 | ECWoC 2027 | `woc-2027` |
+| Winter of Code Social | `wocs` |
+| Difficulty | `level 1`, `level 2`, `level 3` |
 
 Keep labels simple. For each approved task, select a relevant issue-type label; add `good first issue` only when a beginner can reasonably complete the task. Use `help wanted` for work open to community contributors, and the native assignee field once assigned.
 
-The ECWoC maintainer checklist requires the exact label `woc-2027` on starter issues. When a maintainer applies `good first issue`, the Tag ECWoC starter issues workflow applies `woc-2027` automatically. The label-sync workflow also backfills existing open starter issues. Do not label arbitrary submissions or promise points. Earlier provisional labels (ECWoC27/L1/L2/L3) are not managed or required; existing labels are preserved but should not be used for scoring unless the organizers confirm them. Disable the starter-label workflow after the event ends.
+Shared event issues use `woc-2027` and `wocs` with one difficulty label. The label-sync workflow renames the provisional ECWoC difficulty labels and removes the redundant program label. Contributors comment `/claim` on an approved open issue; assignment is serialized per issue. Use a standalone `Closes #123` reference in PR descriptions. The metadata-only PR workflow copies both event labels and the issue difficulty unless a maintainer has already selected a PR level. Verify registration, eligibility, scope and one correct difficulty before merging. WOCS points depend on correct labels before merge and the organizer webhook. Do not promise points or assume cross-program eligibility. Disable event workflows after both programs end.
 
 Issue forms add the relevant issue-type label. The issue-triage workflow adds `needs triage` only for issues opened by contributors other than the repository owner. Owner-created issues skip this label; duplicate and spam checks still apply. Remove `needs triage` after classification. Confirm scope before assigning an issue. Do not ask for sensitive vulnerability details in public issues; direct them to SECURITY.md.
 
