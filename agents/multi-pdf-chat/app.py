@@ -8,6 +8,13 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
 
+import session_store
+from session_store import (
+    DocumentCollection,
+    MissingSessionIndexError,
+    SessionIndexStore,
+)
+
 load_dotenv()
 
 NO_ANSWER = "Answer is not available in the provided context."
@@ -41,14 +48,75 @@ def get_embeddings():
     return HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
 
 
+def get_session_store():
+    """Return the shared in-memory store that isolates indexes by session_id."""
+    return session_store.get_default_store()
+
+
+def ensure_session_id(session_state):
+    """Ensure the Streamlit session state carries a unique session identifier."""
+    session_id = session_state.get("session_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        session_id = SessionIndexStore.new_session_id()
+        session_state["session_id"] = session_id
+    return session_id
+
+
 def get_vector_store(chunks, embeddings=None):
     if not chunks:
         raise ValueError("No extractable text found in the uploaded PDFs.")
     if embeddings is None:
         embeddings = get_embeddings()
-    # Keep the per-upload index in the session instead of loading an old,
-    # metadata-free pickle from disk (which may belong to another session).
+    # Keep the per-upload index strictly in memory instead of loading an old,
+    # untrusted pickle from disk (which may belong to another session).
     return FAISS.from_documents(chunks, embedding=embeddings)
+
+
+def index_documents_for_session(session_id, pdf_docs, *, store, embeddings=None) -> DocumentCollection:
+    """Build and bind a fresh in-memory FAISS index to a single session."""
+    # Invalidate any previous collection for this session even if the new upload fails.
+    store.clear_session(session_id)
+    pages = get_pdf_text(pdf_docs or [])
+    chunks = get_text_chunks(pages)
+    vector_store = get_vector_store(chunks, embeddings=embeddings)
+    filenames = tuple(dict.fromkeys(
+        doc.metadata["filename"]
+        for doc in pages
+        if isinstance(doc.metadata.get("filename"), str) and doc.metadata["filename"]
+    ))
+    return store.set_collection(
+        session_id,
+        vector_store,
+        filenames=filenames,
+        chunk_count=len(chunks),
+    )
+
+
+def clear_session_documents(session_id, *, store, session_state=None) -> bool:
+    """Clear only the given session's active document collection."""
+    removed = store.clear_session(session_id)
+    if session_state is not None:
+        session_state.pop("collection_id", None)
+        removed = (session_state.pop("pdf_index", None) is not None) or removed
+    return removed
+
+
+def resolve_session_vector_store(session_id, *, store, session_state=None):
+    """Return the active in-memory FAISS store for this session, or None."""
+    expected_id = session_state.get("collection_id") if session_state is not None else None
+    collection = store.get_collection(session_id, expected_collection_id=expected_id)
+    if collection is not None:
+        return collection.vector_store
+
+    if session_state is not None:
+        if expected_id is not None:
+            session_state.pop("collection_id", None)
+        fallback = session_state.get("pdf_index")
+        # Accept only an in-memory FAISS instance injected directly into this session;
+        # never accept serialized paths or untrusted objects.
+        if isinstance(fallback, FAISS):
+            return fallback
+    return None
 
 
 def build_context(docs):
@@ -129,6 +197,21 @@ Question: {json.dumps(question, ensure_ascii=False)}'''
     return parse_answer(response.content, evidence)
 
 
+def answer_session_question(
+    session_id,
+    question,
+    *,
+    store,
+    model=None,
+    expected_collection_id=None,
+):
+    """Answer a question strictly against the given session's active index."""
+    collection = store.require_collection(
+        session_id, expected_collection_id=expected_collection_id
+    )
+    return answer_question(question, collection.vector_store, model=model)
+
+
 def user_input(user_question, vector_store):
     answer, sources = answer_question(user_question, vector_store)
     st.write("Reply:", answer)
@@ -143,32 +226,69 @@ def user_input(user_question, vector_store):
 def main():
     st.set_page_config("Chat with Multi PDF")
     st.header("Chat with Multiple PDFS using Gemini")
+    store = get_session_store()
+    session_id = ensure_session_id(st.session_state)
+    uploader_version = st.session_state.setdefault("uploader_version", 0)
+
     with st.sidebar:
         st.title("Menu :")
         pdf_docs = st.file_uploader(
             "Upload your PDF Files and Check on the Submit & Process",
-            type=["pdf"], accept_multiple_files=True,
-            on_change=lambda: st.session_state.pop("pdf_index", None),
+            type=["pdf"],
+            accept_multiple_files=True,
+            key=f"pdf_uploader_{uploader_version}",
+            on_change=lambda: clear_session_documents(
+                session_id, store=store, session_state=st.session_state
+            ),
         )
         if st.button("Submit and Process"):
             # Invalidate the previous index even if the new upload fails.
-            st.session_state.pop("pdf_index", None)
+            clear_session_documents(
+                session_id, store=store, session_state=st.session_state
+            )
             with st.spinner("Processing..."):
                 try:
-                    st.session_state.pdf_index = get_vector_store(
-                        get_text_chunks(get_pdf_text(pdf_docs or []))
+                    collection = index_documents_for_session(
+                        session_id, pdf_docs or [], store=store
                     )
                 except Exception:
                     st.error("Could not process the PDFs. Upload readable PDFs and try again.")
                 else:
+                    st.session_state["collection_id"] = collection.collection_id
                     st.success("Done")
+
+        if st.button("Clear Documents"):
+            removed = clear_session_documents(
+                session_id, store=store, session_state=st.session_state
+            )
+            st.session_state["uploader_version"] = uploader_version + 1
+            if removed:
+                st.info("Document collection cleared.")
+            else:
+                st.info("No active document collection to clear.")
+
+        active_collection = store.get_collection(
+            session_id, expected_collection_id=st.session_state.get("collection_id")
+        )
+        if active_collection is not None:
+            st.caption(
+                f"Active collection {active_collection.collection_id[:8]} "
+                f"({len(active_collection.filenames)} PDF(s), "
+                f"{active_collection.chunk_count} chunk(s))"
+            )
+
     user_question = st.text_input("Ask the question from the PDF files")
     if user_question:
-        if "pdf_index" not in st.session_state:
+        vector_store = resolve_session_vector_store(
+            session_id, store=store, session_state=st.session_state
+        )
+        if vector_store is None:
             st.info("Upload and process PDFs first. Older saved indexes must be rebuilt.")
         else:
             try:
-                user_input(user_question, st.session_state.pdf_index)
+                user_input(user_question, vector_store)
+            except MissingSessionIndexError:
+                st.info("Upload and process PDFs first. Older saved indexes must be rebuilt.")
             except Exception:
                 st.error("Could not generate an answer. Check the model configuration and try again.")
 

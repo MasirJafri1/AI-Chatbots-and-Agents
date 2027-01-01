@@ -26,9 +26,17 @@ Upload non-sensitive sample PDFs.
 
 From the repository root: `python scripts/agents.py check multi-pdf-chat`. Existing app behavior and external provider availability need manual verification; use synthetic inputs and never commit secrets.
 
-### Source citations
+### Session-isolated indexes and source citations
 
-Upload and process PDFs before asking questions. Answers cite the retrieved PDF filename and 1-based page number; expand a source to see its supporting text. Each upload gets an in-memory session index with page metadata. Legacy `faiss_index` folders are not read or removed; reprocess your original PDFs to rebuild the index safely. Scanned pages without extractable text are not indexed.
+Upload and process PDFs before asking questions. Each browser session receives a unique `session_id`, and each processed document set is stored in an in-memory `SessionIndexStore` under its own `collection_id`:
+
+- Queries only access the active collection belonging to the current session and are blocked until PDFs have been processed.
+- Re-uploading or clicking **Submit and Process** replaces and removes that session's previous index without affecting other sessions.
+- Clicking **Clear Documents** removes the current session's active index and resets the uploader.
+- Idle session indexes expire automatically after 30 minutes (with bounded LRU eviction) to avoid retaining stale collections in memory.
+- Legacy `faiss_index` folders on disk are never read or deserialized; reprocess your original PDFs to rebuild the index safely.
+
+Answers cite the retrieved PDF filename and 1-based page number; expand a source to see its supporting text. Scanned pages without extractable text are not indexed.
 
 Run the offline tests (synthetic PDFs, deterministic FAISS embeddings, mocked model):
 
