@@ -33,7 +33,8 @@ class AnalysisWorkflowCleanupTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             created = Path(directory) / "first-chart.png"
 
-            def save_then_fail(_fig):
+            def save_then_fail(fig):
+                app.plt.close(fig)
                 if created.exists():
                     raise RuntimeError("second visualization failed")
                 created.write_bytes(b"chart")
@@ -53,7 +54,8 @@ class AnalysisWorkflowCleanupTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             created = Path(directory) / "chart.png"
 
-            def save_chart(_fig):
+            def save_chart(fig):
+                app.plt.close(fig)
                 created.write_bytes(b"chart")
                 return str(created)
 
