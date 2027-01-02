@@ -8,6 +8,8 @@ from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
 import sqlite3
 
+from langgraph_backend.conversation_store import ConversationStore
+
 load_dotenv()
 groq_api_key = os.getenv("GROQ_API_KEY")
 
@@ -24,6 +26,7 @@ def chat_node(state:ChatState):
 conn = sqlite3.connect(database="chatbot",check_same_thread=False)
 
 checkpointer = SqliteSaver(conn=conn)
+conversation_store = ConversationStore(conn)
 
 graph = StateGraph(ChatState)
 graph.add_node("chat_node",chat_node)
@@ -39,3 +42,10 @@ def retrieve_all_threads():
     for checkpoint in checkpointer.list(None):
         all_threads.add(checkpoint.config['configurable']["thread_id"])
     return list(all_threads)
+
+def get_thread_title(thread_id: str) -> str | None:
+    return conversation_store.get_title(str(thread_id))
+
+
+def save_thread_title(thread_id: str, title: str) -> str:
+    return conversation_store.save_title(str(thread_id), title)
