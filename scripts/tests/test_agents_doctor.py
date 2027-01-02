@@ -35,6 +35,12 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(("Requirements file", True, "requirements.txt"), rows)
             self.assertFalse(next(ok for name, ok, _ in rows if name == "Virtual environment"))
 
+    def test_missing_values_are_not_configured(self):
+        self.assertFalse(agents._has_value(None))
+        self.assertFalse(agents._has_value(""))
+        self.assertFalse(agents._has_value("   "))
+        self.assertTrue(agents._has_value(" configured "))
+
     def test_rejects_plain_directory_as_virtual_environment(self):
         with tempfile.TemporaryDirectory() as root:
             path = self.make_agent(root)
