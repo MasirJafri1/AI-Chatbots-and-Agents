@@ -92,7 +92,7 @@ def selected(slug):
     return path
 
 
-ENV_NAME = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\\s*=")
+ENV_NAME = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=")
 
 
 def _read_env_file(path):
@@ -179,7 +179,7 @@ def doctor(slug):
         failed = failed or not ok
 
     if failed:
-        print("\\nNext steps:")
+        print("\nNext steps:")
         if any(not ok for label, ok, _ in rows if label in fixed_labels - {"Virtual environment"}):
             print(f"- Restore missing project configuration files in {path}.")
         if not any(ok for label, ok, _ in rows if label == "Virtual environment"):
@@ -189,7 +189,7 @@ def doctor(slug):
         if missing_vars:
             print(f"- Configure missing variable(s) in your shell or {path / '.env'}; see .env.example.")
     else:
-        print("\\nAll checks passed.")
+        print("\nAll checks passed.")
     return 1 if failed else 0
 
 
