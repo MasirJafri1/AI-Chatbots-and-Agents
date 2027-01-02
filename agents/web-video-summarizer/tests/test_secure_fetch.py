@@ -102,6 +102,28 @@ class ValidatePublicUrlTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(UnsafeURLError):
                 validate_public_url(url, resolver=PUBLIC)
 
+    def test_site_local_ipv6_is_rejected(self):
+        with self.assertRaises(UnsafeURLError):
+            validate_public_url("http://[fec0::1]/")
+        with self.assertRaises(UnsafeURLError):
+            validate_public_url(
+                "https://example.com/", resolver=resolver_for(["fec0::1"])
+            )
+
+    def test_malformed_url_is_rejected_with_safe_error(self):
+        with self.assertRaises(UnsafeURLError):
+            validate_public_url("http://[bad", resolver=PUBLIC)
+
+    def test_semicolon_parameters_and_non_ascii_path_are_kept(self):
+        target = secure_fetch._validate_target(
+            "https://example.com/article;version=2?x=1", resolver=PUBLIC
+        )
+        self.assertEqual(target.path, "/article;version=2?x=1")
+        target = secure_fetch._validate_target(
+            "https://example.com/wiki/\u65e5\u672c", resolver=PUBLIC
+        )
+        self.assertEqual(target.path, "/wiki/%E6%97%A5%E6%9C%AC")
+
     def test_alternate_numeric_ip_forms_are_rejected(self):
         for url in (
             "http://2130706433/",
@@ -127,6 +149,46 @@ class FetchWebsiteTextTests(unittest.TestCase):
         self.assertEqual(text, "Hello\nWorld")
         self.assertLessEqual(transport.timeouts[0], 10)
         self.assertEqual(response.close_calls, 1)
+
+    def test_omitted_closing_head_tag_still_returns_body_text(self):
+        body = b"<head><title>T</title><body><p>Article</p>"
+        transport = FakeTransport(FakeResponse(body))
+        self.assertEqual(
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport),
+            "Article",
+        )
+
+    def test_malformed_charset_falls_back_to_utf8(self):
+        body = "<p>caf\u00e9</p>".encode("utf-8")
+        transport = FakeTransport(
+            FakeResponse(body, content_type="text/html; charset=\x00bad")
+        )
+        self.assertEqual(
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport),
+            "caf\u00e9",
+        )
+
+    def test_malformed_redirect_location_is_a_safe_error(self):
+        redirect = FakeResponse(b"go", status=302, location="http://[bad")
+        transport = FakeTransport(redirect)
+        with self.assertRaises(WebsiteFetchError):
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(redirect.close_calls, 1)
+
+    def test_slow_drip_download_stops_at_deadline(self):
+        class DripResponse(FakeResponse):
+            def read1(self, amount=-1):
+                return b"x"
+
+        transport = FakeTransport(DripResponse(b"", content_type="text/plain"))
+        with mock.patch.object(
+            secure_fetch, "REQUEST_TIMEOUT_SECONDS", 0.05
+        ), self.assertRaises(WebsiteFetchError):
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
 
     def test_plain_text_is_returned(self):
         transport = FakeTransport(
@@ -259,6 +321,28 @@ class PinnedTransportTests(unittest.TestCase):
         result.close()
         response.close.assert_called_once_with()
         connection.close.assert_called_once_with()
+
+    def test_https_certificate_failure_is_rejected(self):
+        target = secure_fetch._validate_target(
+            "https://example.com/", resolver=PUBLIC
+        )
+        raw_socket = mock.Mock()
+        context = mock.Mock()
+        context.wrap_socket.side_effect = secure_fetch.ssl.SSLCertVerificationError(
+            "certificate verify failed"
+        )
+        with mock.patch.object(
+            secure_fetch.socket, "socket", return_value=raw_socket
+        ), mock.patch.object(
+            secure_fetch.ssl, "create_default_context", return_value=context
+        ) as create_context:
+            with self.assertRaises(WebsiteFetchError):
+                secure_fetch._open_pinned(target, 5)
+        create_context.assert_called_once_with()
+        context.wrap_socket.assert_called_once_with(
+            raw_socket, server_hostname="example.com"
+        )
+        raw_socket.close.assert_called_once_with()
 
 
 if __name__ == "__main__":
