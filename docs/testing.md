@@ -114,14 +114,14 @@ If you are already in the agent directory, do not repeat the `cd` command. For a
 
 ## 5. Understand the result
 
-- `...` or `ok`: the test passed.
+- `... ok`: that individual test passed. A dot by itself is only a progress marker; check the final summary before deciding whether the run succeeded.
 - `FAIL`: a test ran, but an assertion did not match the expected result. Read the test name and the `AssertionError` / expected-versus-actual values.
 - `ERROR`: the test could not complete, often because of an import error, missing dependency, or unexpected exception. Read the traceback from the bottom upward to find the exception and the line that raised it.
 - `Ran N tests`: the number of tests executed.
 - `FAILED (failures=..., errors=...)`: at least one test failed or errored. Fix the cause and rerun the command.
-- `OK`: all discovered tests passed.
+- `OK`: no test reported a failure or error. This does not by itself prove that useful tests ran: check that `Ran N tests` has a number greater than zero and look for `skipped=...`. If tests were skipped, review why before treating the run as complete.
 
-If the runner reports that no tests were discovered, check that you ran it from the agent directory and that the files are inside `tests/` with names beginning with `test_`. If it reports that all tests were skipped, add at least one test that actually exercises behavior. The runner exits with status 0 for a successful run and status 1 when tests fail, no tests are found, or every test is skipped.
+If the runner reports that no tests were discovered, check that you ran it from the agent directory and that the files are inside `tests/` with names beginning with `test_`. If you see `ImportError: Start directory is not importable` mentioning the agent's `tests/` path, you may be in the wrong directory or the `tests/` folder may not exist; change to the agent directory and create the folder. If it reports that all tests were skipped, add at least one test that actually exercises behavior. The runner exits with status 0 for a successful run and status 1 when tests fail, no tests are found, or every test is skipped.
 
 ## 6. Before submitting
 
