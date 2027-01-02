@@ -207,9 +207,10 @@ def validate_public_url(url: str, resolver=None) -> str:
 class _PinnedResponse:
     """An HTTP response whose close also closes its connection."""
 
-    def __init__(self, connection, response):
+    def __init__(self, connection, response, sock):
         self._connection = connection
         self._response = response
+        self._socket = sock
         self.status = response.status
         self.headers = response.headers
 
@@ -220,9 +221,7 @@ class _PinnedResponse:
         return self._response.read1(amount)
 
     def set_timeout(self, timeout):
-        sock = getattr(self._connection, "sock", None)
-        if sock is not None:
-            sock.settimeout(timeout)
+        self._socket.settimeout(timeout)
 
     def close(self):
         try:
@@ -314,7 +313,7 @@ def _open_pinned(target: _ValidatedTarget, timeout: float, ssl_context=None):
             sock.settimeout(_remaining(deadline))
             response = connection.getresponse()
             _remaining(deadline)
-            return _PinnedResponse(connection, response)
+            return _PinnedResponse(connection, response, sock)
         except _DeadlineExceeded:
             last_error = TimeoutError("website fetch deadline exceeded")
             stop = True
