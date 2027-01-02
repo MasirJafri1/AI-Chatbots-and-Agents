@@ -47,6 +47,16 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(specs, {})
         self.assertEqual(len(warnings), 2)
 
+    def test_two_drives_are_both_kept(self):
+        for text in ("SSD: 512GB\nHDD: 1TB", "Storage: 512GB SSD; 1TB HDD"):
+            stored = parse_text(text)[0]["storage"]
+            self.assertIn("512GB", stored)
+            self.assertIn("1TB", stored)
+            self.assertIsNone(normalize("storage", stored))
+
+    def test_small_weights_are_not_rounded_away(self):
+        self.assertLess(normalize("weight", "0.3 g")[0], normalize("weight", "0.4 g")[0])
+
     def test_product_count(self):
         with self.assertRaises(ValueError):
             compare({"a": {}}, {})

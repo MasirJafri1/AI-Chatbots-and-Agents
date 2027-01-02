@@ -36,8 +36,8 @@ def normalize(field, raw):
         m = re.fullmatch(NUMBER + r"\s*(kg|g|lbs?)", text)
         if not m:
             return None
-        factor = {"kg": 1, "g": 0.001}.get(m[2], 0.45359237)
-        return (round(float(m[1]) * factor, 3), "kg")
+        factor = {"kg": 1000, "g": 1}.get(m[2], 453.59237)
+        return (float(m[1]) * factor / 1000, "kg")
     if field == "price":
         m = re.fullmatch(r"(₹|\$|€|£|rs\.?|inr|usd|eur|gbp)\s*" + AMOUNT, text)
         if not m:
@@ -48,19 +48,29 @@ def normalize(field, raw):
 
 def parse_text(text):
     """Parse 'Field: value' lines. Returns ({field: raw}, warnings)."""
-    specs, conflicts, warnings = {}, set(), []
+    specs, keys, conflicts, warnings = {}, {}, set(), []
+    previous = None
     for line in re.split(r"[\n;]", text):
         if not line.strip():
             continue
         key, sep, value = line.partition(":")
-        field = ALIASES.get(key.strip(" -*\t").lower())
+        key = key.strip(" -*\t").lower()
+        field = ALIASES.get(key)
         value = value.strip()
+        # "Storage: 512GB SSD; 1TB HDD": the second drive has no label of its own.
+        if not sep and previous == "storage" and re.fullmatch(NUMBER + r"\s*(gb|tb)\s+(ssd|hdd|nvme)", line.strip(), re.I):
+            specs["storage"] += f" + {line.strip()}"
+            continue
+        previous = field if sep else None
         if not sep or not field:
             warnings.append(f"Ignored line: {line.strip()}")
         elif value.lower() not in ("", "n/a", "na", "unknown", "-"):
             if field in specs and specs[field].lower() != value.lower():
-                conflicts.add(field)
-            specs[field] = value
+                if field == "storage" and keys[field] != key and {keys[field], key} <= {"ssd", "hdd"}:
+                    value = f"{specs[field]} + {value}"  # two separate drives
+                else:
+                    conflicts.add(field)
+            specs[field], keys[field] = value, key
     for field in sorted(conflicts):
         del specs[field]
         warnings.append(f"Conflicting values for {LABELS[field]}; treated as not provided.")
