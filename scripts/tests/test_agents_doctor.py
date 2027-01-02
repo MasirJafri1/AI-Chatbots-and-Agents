@@ -35,14 +35,28 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(("Requirements file", True, "requirements.txt"), rows)
             self.assertFalse(next(ok for name, ok, _ in rows if name == "Virtual environment"))
 
-    def test_detects_dot_venv_and_venv_directories(self):
+    def test_rejects_plain_directory_as_virtual_environment(self):
         with tempfile.TemporaryDirectory() as root:
             path = self.make_agent(root)
             (path / ".venv").mkdir()
             rows = agents.diagnose(path, environ={})
+            self.assertFalse(next(ok for name, ok, _ in rows if name == "Virtual environment"))
+
+    def test_detects_real_dot_venv_and_venv(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = self.make_agent(root)
+            venv = path / ".venv"
+            (venv / "bin").mkdir(parents=True)
+            (venv / "pyvenv.cfg").write_text("home = /usr/bin\\n", encoding="utf-8")
+            (venv / "bin" / "python").touch()
+            rows = agents.diagnose(path, environ={})
             self.assertTrue(next(ok for name, ok, _ in rows if name == "Virtual environment"))
-            (path / ".venv").rmdir()
-            (path / "venv").mkdir()
+            import shutil
+            shutil.rmtree(venv)
+            venv = path / "venv"
+            (venv / "Scripts").mkdir(parents=True)
+            (venv / "pyvenv.cfg").write_text("home = C:\\\\Python311\\n", encoding="utf-8")
+            (venv / "Scripts" / "python.exe").touch()
             rows = agents.diagnose(path, environ={})
             self.assertTrue(next(ok for name, ok, _ in rows if name == "Virtual environment"))
 
@@ -72,6 +86,9 @@ class DoctorTests(unittest.TestCase):
             (path / "agent.json").write_text("{invalid", encoding="utf-8")
             rows = agents.diagnose(path, environ={})
             self.assertFalse(next(ok for name, ok, _ in rows if name == "Agent manifest"))
+            detail = next(detail for name, _, detail in rows if name == "Agent manifest")
+            self.assertEqual(detail, "Invalid or unreadable agent manifest")
+            self.assertNotIn("invalid", detail.lower().replace("invalid or unreadable agent manifest", ""))
 
     def test_missing_environment_example_is_reported_without_crashing(self):
         with tempfile.TemporaryDirectory() as root:
