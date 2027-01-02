@@ -156,7 +156,7 @@ def diagnose(path, environ=None, python_version=None):
         local_values = _read_env_file(path / ".env")
         for name in names:
             value = environ.get(name)
-            configured = _has_value(value if value is not None else local_values.get(name, ""))
+            configured = _has_value(value) or _has_value(local_values.get(name, ""))
             rows.append((name, configured, "Configured" if configured else "Not configured"))
     return rows
 
