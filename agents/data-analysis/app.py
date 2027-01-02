@@ -10,6 +10,7 @@ import chainlit as cl
 from PIL import Image
 import google.generativeai as genai
 from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable, DeadlineExceeded
+from temp_files import TemporaryFiles
 
 load_dotenv()
 
@@ -43,16 +44,41 @@ async def _gemini_call_with_backoff(parts, max_tokens=750, temperature=0.3, max_
     raise last_err if last_err else RuntimeError("Gemini call failed without explicit error")
 
 def save_fig(fig):
-    f = tempfile.NamedTemporaryFile(delete=False,suffix=".png")
-    fig.savefig(f.name,bbox_inches="tight",dpi=150)
-    plt.close(fig)
-    return f.name
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
+            path = temp_file.name
+        fig.savefig(path, bbox_inches="tight", dpi=150)
+        return path
+    except Exception:
+        if path is not None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                print(f"Temporary figure cleanup failed for {path}: {cleanup_error}")
+        raise
+    finally:
+        plt.close(fig)
+
 
 def save_text(text: str, suffix: str = ".md"):
-    f = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    with open(f.name, "w", encoding="utf-8") as out:
-        out.write(text)
-    return f.name
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, mode="w", encoding="utf-8") as temp_file:
+            path = temp_file.name
+            temp_file.write(text)
+        return path
+    except Exception:
+        if path is not None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                print(f"Temporary text cleanup failed for {path}: {cleanup_error}")
+        raise
 
 def df_into_string(df,max_rows=5):
     buf = io.StringIO()
@@ -302,23 +328,24 @@ async def start():
         
         cl.user_session.set("df",df)
 
-        info = df_into_string(df)
-        await step_dataset_summary(info)
+        with TemporaryFiles() as temporary_files:
+            info = df_into_string(df)
+            await step_dataset_summary(info)
 
-        plan = await ai_text_analysis("plan",info)
-        await step_ai_plan(plan)
+            plan = await ai_text_analysis("plan",info)
+            await step_ai_plan(plan)
 
-        visualizations, saved_files = generate_visuals(df)
-        await step_visualizations(visualizations)
+            visualizations, saved_files = generate_visuals(df)
+            temporary_files.track_many(saved_files)
+            await step_visualizations(visualizations)
 
-        await step_visual_insights_streaming(visualizations)
+            await step_visual_insights_streaming(visualizations)
 
-        await asyncio.sleep(0.8)
-        final = await ai_text_analysis("final",info)
-        await step_final_report(final)
+            await asyncio.sleep(0.8)
+            final = await ai_text_analysis("final",info)
+            await step_final_report(final)
 
-        await cl.Message(content="Analysis complete.").send()
-        await cleanup(saved_files)
+            await cl.Message(content="Analysis complete.").send()
 
     except Exception as e:
         traceback.print_exc()
