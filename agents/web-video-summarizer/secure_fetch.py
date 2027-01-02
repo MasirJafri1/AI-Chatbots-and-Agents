@@ -33,7 +33,7 @@ import ssl
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 10
@@ -45,6 +45,9 @@ ALLOWED_CONTENT_TYPES = {
 }
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _BLOCKED_HOSTNAMES = {"localhost"}
+# Deprecated site local IPv6 range. ipaddress reports these addresses as
+# global, so the generic checks below do not reject them.
+_BLOCKED_NETWORKS = (ipaddress.ip_network("fec0::/10"),)
 # Numeric host forms that inet_aton style parsers accept as IPv4 addresses,
 # such as 2130706433, 0x7f000001, 0177.0.0.1 and 127.1.
 _NUMERIC_HOST_RE = re.compile(
@@ -116,14 +119,20 @@ def _validate_target(url: str, resolver=None) -> _ValidatedTarget:
     cleaned = url.strip()
     if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in cleaned):
         raise UnsafeURLError("Please enter a valid website URL.")
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+        raw_hostname = parsed.hostname
+        username = parsed.username
+        password = parsed.password
+    except ValueError:
+        raise UnsafeURLError("Please enter a valid website URL.") from None
     if parsed.scheme not in {"http", "https"}:
         raise UnsafeURLError("Only http and https website URLs are supported.")
-    if parsed.username or parsed.password:
+    if username or password:
         raise UnsafeURLError("Website URLs with embedded credentials are not supported.")
-    if not parsed.hostname:
+    if not raw_hostname:
         raise UnsafeURLError("Please enter a valid website URL.")
-    hostname = _normalise_hostname(parsed.hostname)
+    hostname = _normalise_hostname(raw_hostname)
     if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(".localhost"):
         raise UnsafeURLError("That website address is not allowed.")
     try:
@@ -158,6 +167,8 @@ def _validate_target(url: str, resolver=None) -> _ValidatedTarget:
         checked = [ipaddress.ip_address(sockaddr[0]) for _, sockaddr in addresses]
 
     for address in checked:
+        if any(address in network for network in _BLOCKED_NETWORKS):
+            raise UnsafeURLError("That website address is not allowed.")
         if (
             address.is_private
             or address.is_loopback
@@ -170,8 +181,14 @@ def _validate_target(url: str, resolver=None) -> _ValidatedTarget:
             raise UnsafeURLError("That website address is not allowed.")
 
     path = parsed.path or "/"
+    if parsed.params:
+        path = f"{path};{parsed.params}"
+    # Quote non ASCII characters so the request line is valid, while
+    # keeping existing percent escapes and URL punctuation intact.
+    path = quote(path, safe="/%:@&=+$,;~!'()*[]-._")
     if parsed.query:
-        path = f"{path}?{parsed.query}"
+        query = quote(parsed.query, safe="/?&=%+;:@$,~!'()*[]-._")
+        path = f"{path}?{query}"
     return _ValidatedTarget(
         url=cleaned,
         scheme=parsed.scheme,
@@ -198,6 +215,14 @@ class _PinnedResponse:
 
     def read(self, amount=-1):
         return self._response.read(amount)
+
+    def read1(self, amount=-1):
+        return self._response.read1(amount)
+
+    def set_timeout(self, timeout):
+        sock = getattr(self._connection, "sock", None)
+        if sock is not None:
+            sock.settimeout(timeout)
 
     def close(self):
         try:
@@ -285,7 +310,11 @@ class _TextExtractor(HTMLParser):
         self._skip_depth = 0
 
     def handle_starttag(self, tag, attrs):
-        if tag in self._SKIP_TAGS:
+        if tag == "body":
+            # A page may omit the closing head tag. Body content is
+            # readable even when head was never closed explicitly.
+            self._skip_depth = 0
+        elif tag in self._SKIP_TAGS:
             self._skip_depth += 1
 
     def handle_endtag(self, tag):
@@ -310,8 +339,34 @@ def _decode(body: bytes, content_type: str) -> str:
             charset = parameter.split("=", 1)[1].strip().strip('"') or charset
     try:
         return body.decode(charset, errors="replace")
-    except LookupError:
+    except (LookupError, ValueError):
         return body.decode("utf-8", errors="replace")
+
+
+def _read_body(response, deadline: float) -> bytes:
+    """Read at most the download cap, stopping at the overall deadline.
+
+    Reading in chunks with read1 where available means a server that
+    drips a few bytes at a time cannot stretch the fetch past the
+    deadline, because the remaining time is checked and the socket
+    timeout is refreshed before every chunk.
+    """
+    read_chunk = getattr(response, "read1", None) or response.read
+    chunks = []
+    total = 0
+    while total <= MAX_DOWNLOAD_BYTES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise WebsiteFetchError("That website could not be reached securely.")
+        set_timeout = getattr(response, "set_timeout", None)
+        if set_timeout is not None:
+            set_timeout(remaining)
+        chunk = read_chunk(min(65536, MAX_DOWNLOAD_BYTES + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
 
 
 def fetch_website_text(url: str, *, resolver=None, transport=None) -> str:
@@ -344,7 +399,12 @@ def fetch_website_text(url: str, *, resolver=None, transport=None) -> str:
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise WebsiteFetchError("That website redirected too many times.")
-                current_url = urljoin(target.url, location)
+                try:
+                    current_url = urljoin(target.url, location)
+                except ValueError:
+                    raise WebsiteFetchError(
+                        "That website could not be loaded."
+                    ) from None
                 # The finally block closes this redirect body and its
                 # connection before the next hop is requested.
                 continue
@@ -356,7 +416,7 @@ def fetch_website_text(url: str, *, resolver=None, transport=None) -> str:
             media_type = content_type.split(";")[0].strip().lower()
             if media_type not in ALLOWED_CONTENT_TYPES:
                 raise WebsiteFetchError("That website did not return readable text.")
-            body = response.read(MAX_DOWNLOAD_BYTES + 1)
+            body = _read_body(response, deadline)
         except (UnsafeURLError, WebsiteFetchError):
             raise
         except (OSError, ssl.SSLError, http.client.HTTPException):
