@@ -190,6 +190,40 @@ class FetchWebsiteTextTests(unittest.TestCase):
             fetch_website_text("https://example.com/", resolver=PUBLIC,
                                transport=transport)
 
+    def test_delayed_body_chunk_after_deadline_is_rejected(self):
+        now = [100.0]
+
+        class DelayedResponse(FakeResponse):
+            def read1(self, amount=-1):
+                now[0] += 11
+                return b"late text"
+
+        response = DelayedResponse(b"", content_type="text/plain")
+        transport = FakeTransport(response)
+        with mock.patch.object(
+            secure_fetch.time, "monotonic", lambda: now[0]
+        ), self.assertRaises(WebsiteFetchError):
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(response.close_calls, 1)
+
+    def test_delayed_headers_after_deadline_are_rejected(self):
+        now = [100.0]
+        response = FakeResponse(b"<p>late</p>")
+
+        class DelayedTransport(FakeTransport):
+            def __call__(self, target, timeout):
+                now[0] += timeout + 1
+                return super().__call__(target, timeout)
+
+        transport = DelayedTransport(response)
+        with mock.patch.object(
+            secure_fetch.time, "monotonic", lambda: now[0]
+        ), self.assertRaises(WebsiteFetchError):
+            fetch_website_text("https://example.com/", resolver=PUBLIC,
+                               transport=transport)
+        self.assertEqual(response.close_calls, 1)
+
     def test_plain_text_is_returned(self):
         transport = FakeTransport(
             FakeResponse(b"  plain summary text  ", content_type="text/plain")
@@ -321,6 +355,88 @@ class PinnedTransportTests(unittest.TestCase):
         result.close()
         response.close.assert_called_once_with()
         connection.close.assert_called_once_with()
+
+    def test_delayed_connection_consumes_the_whole_budget(self):
+        target = secure_fetch._validate_target(
+            "https://example.com/", resolver=PUBLIC
+        )
+        now = [100.0]
+        raw_socket = mock.Mock()
+        raw_socket.connect.side_effect = lambda sockaddr: now.__setitem__(
+            0, now[0] + 6
+        )
+        context = mock.Mock()
+        with mock.patch.object(
+            secure_fetch.time, "monotonic", lambda: now[0]
+        ), mock.patch.object(
+            secure_fetch.socket, "socket", return_value=raw_socket
+        ):
+            with self.assertRaises(WebsiteFetchError):
+                secure_fetch._open_pinned(target, 5, ssl_context=context)
+        raw_socket.settimeout.assert_called_once_with(5)
+        context.wrap_socket.assert_not_called()
+        raw_socket.close.assert_called_once_with()
+
+    def test_delayed_response_headers_are_rejected_and_closed(self):
+        target = secure_fetch._validate_target(
+            "https://example.com/", resolver=PUBLIC
+        )
+        now = [100.0]
+        raw_socket = mock.Mock()
+        wrapped_socket = mock.Mock()
+        context = mock.Mock()
+        context.wrap_socket.return_value = wrapped_socket
+        connection = mock.Mock()
+        response = mock.Mock(status=200)
+
+        def delayed_headers():
+            now[0] += 6
+            return response
+
+        connection.getresponse.side_effect = delayed_headers
+        with mock.patch.object(
+            secure_fetch.time, "monotonic", lambda: now[0]
+        ), mock.patch.object(
+            secure_fetch.socket, "socket", return_value=raw_socket
+        ), mock.patch.object(
+            secure_fetch.http.client, "HTTPConnection", return_value=connection
+        ):
+            with self.assertRaises(WebsiteFetchError):
+                secure_fetch._open_pinned(target, 5, ssl_context=context)
+        response.close.assert_called_once_with()
+        connection.close.assert_called_once_with()
+
+    def test_timeout_budget_is_shared_across_addresses(self):
+        target = secure_fetch._validate_target(
+            "http://example.com/",
+            resolver=resolver_for(["93.184.216.34", "93.184.216.35"]),
+        )
+        now = [100.0]
+        first_socket = mock.Mock()
+        second_socket = mock.Mock()
+
+        def slow_refusal(sockaddr):
+            now[0] += 4
+            raise OSError("connection refused")
+
+        first_socket.connect.side_effect = slow_refusal
+        connection = mock.Mock()
+        connection.getresponse.return_value = mock.Mock(status=200)
+        with mock.patch.object(
+            secure_fetch.time, "monotonic", lambda: now[0]
+        ), mock.patch.object(
+            secure_fetch.socket,
+            "socket",
+            side_effect=[first_socket, second_socket],
+        ), mock.patch.object(
+            secure_fetch.http.client, "HTTPConnection", return_value=connection
+        ):
+            result = secure_fetch._open_pinned(target, 5)
+        self.assertEqual(result.status, 200)
+        # The second address only gets the second that is left, not a
+        # fresh five second allowance.
+        second_socket.settimeout.assert_any_call(1.0)
+        first_socket.close.assert_called_once_with()
 
     def test_https_certificate_failure_is_rejected(self):
         target = secure_fetch._validate_target(
