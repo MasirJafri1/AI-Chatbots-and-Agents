@@ -228,13 +228,6 @@ def generate_visuals(df):
 
     return visualizations,saved_files
 
-async def cleanup(files):
-    for f in files:
-        try:
-            os.remove(f)
-        except:
-            pass
-
 def _chunk_text(text: str, size: int = 120):
     for i in range(0, len(text), size):
         yield text[i:i+size]
