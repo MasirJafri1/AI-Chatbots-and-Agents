@@ -198,6 +198,15 @@ def list_low_stock_items(
     args = ListLowStockItemsArgs(threshold=threshold, category=category)
     with closing(get_readonly_connection(db_path)) as conn:
         if args.category:
+            exists = conn.execute(
+                "SELECT 1 FROM products WHERE LOWER(category) = LOWER(?) LIMIT 1",
+                (args.category,),
+            ).fetchone()
+            if exists is None:
+                return {
+                    "status": "not_found", "threshold": args.threshold,
+                    "category": args.category, "count": 0, "items": [],
+                }
             rows = conn.execute(
                 """
                 SELECT sku, name, category, quantity, unit_price, reorder_level, location

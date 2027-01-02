@@ -8,7 +8,7 @@ from typing import Any
 
 from db import DEFAULT_DB_PATH
 from guardrails import ToolCallLimitError, ToolCallTracker, is_write_or_mutation_request
-from providers import BaseToolCallingProvider, OfflineMockProvider
+from providers import BaseToolCallingProvider, OfflineMockProvider, _explicit_category, format_tool_answer
 from tools import execute_tool, get_openai_tool_specs
 
 SYSTEM_PROMPT = (
@@ -81,8 +81,13 @@ class InventoryAgent:
         for _ in range(self.max_steps):
             response = self.provider.next_step(messages, self.tool_specs)
             if not response.tool_calls:
-                answer = response.content.strip() or (
-                    "I could not generate an answer from the available inventory tools."
+                # A provider's prose is never evidence of stock, prices, or totals.
+                # Render every actual tool result, including errors and not-found results.
+                answer = "\n\n".join(
+                    format_tool_answer(call.name, call.result) for call in executed
+                ) or (
+                    "I am a read-only inventory assistant. No inventory data was retrieved. "
+                    "Try asking for a product, stock quantity, category summary, or total value."
                 )
                 return AgentResult(
                     answer=answer,
@@ -109,8 +114,16 @@ class InventoryAgent:
             )
 
             for tc in response.tool_calls:
+                arguments = dict(tc.arguments)
+                scope = _explicit_category(cleaned)
+                if scope is not None and tc.name in {
+                    "get_category_summary", "get_inventory_value", "list_low_stock_items"
+                }:
+                    # Do not let an omitted or incorrect provider filter silently
+                    # widen an explicit request to the entire inventory.
+                    arguments["category"] = scope
                 try:
-                    tracker.record(tc.name, tc.arguments)
+                    tracker.record(tc.name, arguments)
                 except ToolCallLimitError as exc:
                     return AgentResult(
                         answer=(
@@ -123,9 +136,9 @@ class InventoryAgent:
                 if tc.argument_error:
                     result = {"status": "error", "error": tc.argument_error}
                 else:
-                    result = execute_tool(tc.name, tc.arguments, db_path=self.db_path)
+                    result = execute_tool(tc.name, arguments, db_path=self.db_path)
                 executed.append(
-                    ExecutedToolCall(name=tc.name, arguments=tc.arguments, result=result)
+                    ExecutedToolCall(name=tc.name, arguments=arguments, result=result)
                 )
                 messages.append(
                     {

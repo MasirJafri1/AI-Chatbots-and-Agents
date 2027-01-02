@@ -267,7 +267,7 @@ class GuardrailsAndAgentTests(unittest.TestCase):
             "choices": [
                 {
                     "message": {
-                        "content": "There are 25 units of Ergonomic Mouse available at Aisle A2.",
+                        "content": "There are 999 units of Ergonomic Mouse available at Aisle A2.",
                         "tool_calls": [],
                     }
                 }
@@ -284,6 +284,7 @@ class GuardrailsAndAgentTests(unittest.TestCase):
         self.assertEqual(res.tool_calls[0].name, "get_stock_quantity")
         self.assertEqual(res.tool_calls[0].result["total_quantity"], 25)
         self.assertIn("25", res.answer)
+        self.assertNotIn("999", res.answer)
 
     def test_cli_single_query_runs_end_to_end(self) -> None:
         exit_code = cli_main(
@@ -406,6 +407,40 @@ class GuardrailsAndAgentTests(unittest.TestCase):
     def test_regression_8_readme_documents_openai_api_key_setup(self) -> None:
         readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
         self.assertIn("set `OPENAI_API_KEY`", readme)
+
+    def test_offline_category_scope_and_product_phrase(self) -> None:
+        for query in (
+            "List products in Apparel in alphabetical order",
+            "Show low stock items in Apparel",
+            "What is the inventory value for Apparel?",
+        ):
+            with self.subTest(query=query):
+                result = self.agent.ask(query)
+                self.assertEqual(result.tool_calls[0].arguments["category"], "Apparel")
+                self.assertEqual(result.tool_calls[0].result["status"], "not_found")
+                self.assertIn("Apparel", result.answer)
+        found = self.agent.ask("Please how many Ergonomic Mice are in stock?")
+        self.assertIn("25 units", found.answer)
+        empty = list_low_stock_items(threshold=0, category="Electronics", db_path=self.db_path)
+        self.assertEqual(empty["status"], "ok")
+        self.assertEqual(empty["items"], [])
+
+    def test_provider_can_neither_invent_numbers_nor_widen_a_category(self) -> None:
+        provider = MagicMock()
+        provider.next_step.side_effect = [
+            ProviderResponse(content="There are 999 units."),
+            ProviderResponse(tool_calls=[ToolCallRequest("value", "get_inventory_value", {})]),
+            ProviderResponse(content="All inventory is worth $999."),
+        ]
+        agent = InventoryAgent(db_path=self.db_path, provider=provider)
+        no_tool = agent.ask("How many keyboards are available?")
+        self.assertNotIn("999", no_tool.answer)
+        self.assertIn("No inventory data was retrieved", no_tool.answer)
+        missing = agent.ask("What is the total inventory value for Apparel?")
+        self.assertEqual(missing.tool_calls[0].arguments["category"], "Apparel")
+        self.assertEqual(missing.tool_calls[0].result["status"], "not_found")
+        self.assertNotIn("999", missing.answer)
+        self.assertIn("Apparel", missing.answer)
 
 
 if __name__ == "__main__":

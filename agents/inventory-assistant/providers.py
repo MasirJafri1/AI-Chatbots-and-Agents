@@ -83,23 +83,40 @@ _IGNORED_CATEGORY_PHRASES: frozenset[str] = frozenset(
 )
 
 
-def _extract_category(text: str) -> str | None:
-    lowered = text.lower()
-    for alias, canonical in _CATEGORY_ALIASES.items():
-        if re.search(rf"\b{re.escape(alias)}\b", lowered):
-            return canonical
-
-    explicit_patterns = (
-        r"\b(?:for|in|of|under)\s+(?:the\s+)?([a-z0-9][a-z0-9 &/-]{1,40}?)\s+category\b",
-        r"\bcategory\s+(?:is\s+|named\s+|called\s+)?['\"]?([a-z0-9][a-z0-9 &/-]{1,40}?)['\"]?(?:\?|$|\.|,)",
-        r"\b(?:value|worth|valuation|summary|items|products)\s+(?:for|in|of)\s+(?:the\s+)?([a-z0-9][a-z0-9 &/-]{1,40}?)(?:\s+category)?(?:\?|$|\.|,)",
+def _explicit_category(text: str) -> str | None:
+    """Extract a requested category before looking for known aliases."""
+    cleaned = re.sub(
+        r"\s+(?:in alphabetical order|alphabetically|sorted by .+?|please)\s*[?!.]*$",
+        "", text.strip(), flags=re.IGNORECASE,
+    ).rstrip("?!.")
+    patterns = (
+        r"\b(?:for|in|of|under)\s+(?:the\s+)?(.+?)\s+category\b",
+        r"\b(?:value|worth|valuation|summary|items|products)\s+(?:for|in|of)\s+(?:the\s+)?(.+)$",
+        r"\bcategory(?:\s*:\s*|\s+(?:named\s+|called\s+|is\s+)?)(.+)$",
+        r"\b(?:low[- ]stock|running low|(?:fewer|less) than [\w -]+|below [\w -]+)\s+(?:in|for)\s+(?:the\s+)?(.+)$",
     )
-    for pat in explicit_patterns:
-        match = re.search(pat, text, re.IGNORECASE)
-        if match:
-            candidate = match.group(1).strip()
-            if candidate.lower() not in _IGNORED_CATEGORY_PHRASES:
-                return candidate
+    for pattern in patterns:
+        match = re.search(pattern, cleaned, re.IGNORECASE)
+        if not match:
+            continue
+        candidate = re.sub(r"\s+category$", "", match.group(1), flags=re.IGNORECASE)
+        candidate = re.split(r"\s+(?:have|with|having)\s+(?:fewer|less|below|under|low)\b", candidate, maxsplit=1, flags=re.IGNORECASE)[0]
+        candidate = candidate.strip(" \'\"")
+        if candidate and candidate.lower() not in _IGNORED_CATEGORY_PHRASES:
+            return _CATEGORY_ALIASES.get(candidate.lower(), candidate)
+    return None
+
+
+def _extract_category(text: str) -> str | None:
+    explicit = _explicit_category(text)
+    if explicit is not None:
+        return explicit
+    # Only recognize known names as free-standing scope in aggregate queries.
+    lowered = text.lower().strip()
+    if any(word in lowered for word in ("category", "categories", "summary", "value", "worth", "valuation", "low stock", "low-stock", "running low")):
+        for alias, canonical in _CATEGORY_ALIASES.items():
+            if re.search(rf"\b{re.escape(alias)}\b", lowered):
+                return canonical
     return None
 
 
@@ -191,22 +208,23 @@ def _extract_threshold(text: str, default: int = 10) -> int:
 
 def _extract_product_phrase(text: str) -> str:
     cleaned = re.sub(r"[?!.]+$", "", text.strip())
+    cleaned = re.sub(r"^\s*(?:please\s+|(?:could|can|would) you\s+)", "", cleaned, flags=re.IGNORECASE)
     patterns = (
         r"how\s+many\s+(.+?)\s+(?:are|do\s+we\s+have|is)\b",
         r"(?:stock|quantity|availability)\s+(?:of|for)\s+(.+)$",
         r"(?:search|find|lookup|look\s+up|check)\s+(?:for\s+)?(.+)$",
-        r"(?:do\s+we\s+have|show\s+me|list)\s+(?:any\s+)?(.+)$",
+        r"(?:do\s+(?:we|you)\s+have|show\s+me|list)\s+(?:any\s+)?(.+)$",
+        r"^(.+?)\s+(?:stock|quantity|availability)(?:\s+please)?$",
     )
     for pat in patterns:
         match = re.search(pat, cleaned, re.IGNORECASE)
         if match:
             candidate = match.group(1).strip()
             candidate = re.sub(
-                r"\b(currently|available|in\s+stock|right\s+now|please|products?|items?|units?)\b",
-                "",
-                candidate,
-                flags=re.IGNORECASE,
+                r"\s+(?:currently\s+available|available|in\s+stock|right\s+now|please|products?|items?|units?)\s*$",
+                "", candidate, flags=re.IGNORECASE,
             ).strip()
+            candidate = re.sub(r"^(?:the|any)\s+", "", candidate, flags=re.IGNORECASE)
             if candidate:
                 return _singularize(candidate)
     return _singularize(cleaned)
@@ -217,7 +235,9 @@ def _singularize(phrase: str) -> str:
     if not words:
         return phrase
     last = words[-1]
-    if len(last) > 3 and last.lower().endswith("s") and not last.lower().endswith(("ss", "us")):
+    if last.lower() == "mice":
+        words[-1] = "mouse"
+    elif len(last) > 3 and last.lower().endswith("s") and not last.lower().endswith(("ss", "us")):
         words[-1] = last[:-1]
     return " ".join(words)
 
@@ -238,7 +258,7 @@ class OfflineMockProvider(BaseToolCallingProvider):
         if last_tool_msg is not None:
             tool_name = last_tool_msg.get("name", "")
             payload = json.loads(last_tool_msg.get("content", "{}"))
-            return ProviderResponse(content=self._format_tool_answer(tool_name, payload))
+            return ProviderResponse(content=format_tool_answer(tool_name, payload))
 
         user_msg = next(
             (m.get("content", "") for m in reversed(messages) if m.get("role") == "user"),
@@ -282,7 +302,7 @@ class OfflineMockProvider(BaseToolCallingProvider):
                 args["category"] = category
             return ToolCallRequest(id="mock_call_1", name="list_low_stock_items", arguments=args)
 
-        if "category" in lowered or "categories" in lowered or "summary" in lowered:
+        if "category" in lowered or "categories" in lowered or "summary" in lowered or (category is not None and re.search(r"\b(?:items|products)\s+(?:in|for|of)\b", lowered)):
             args = {"category": category} if category else {}
             return ToolCallRequest(id="mock_call_1", name="get_category_summary", arguments=args)
 
@@ -295,7 +315,7 @@ class OfflineMockProvider(BaseToolCallingProvider):
             )
 
         if any(kw in lowered for kw in ("search", "find", "show", "list", "do you have", "lookup", "look up")):
-            if category and not any(w in lowered for w in ("keyboard", "mouse", "monitor", "chair", "desk", "router", "ssd", "pen", "paper")):
+            if category:
                 return ToolCallRequest(
                     id="mock_call_1",
                     name="get_category_summary",
@@ -310,77 +330,80 @@ class OfflineMockProvider(BaseToolCallingProvider):
 
         return None
 
-    def _format_tool_answer(self, tool_name: str, data: dict[str, Any]) -> str:
-        if data.get("status") == "error":
-            return f"Could not complete the query: {data.get('error', 'Unknown error')}."
+def format_tool_answer(tool_name: str, data: dict[str, Any]) -> str:
+    if data.get("status") == "error":
+        return f"Could not complete the query: {data.get('error', 'Unknown error')}."
 
-        if tool_name == "get_stock_quantity":
-            if data.get("status") == "not_found" or not data.get("matches"):
-                return (
-                    f"No product matching '{data.get('product_name', '')}' was found in the inventory database."
-                )
-            matches = data["matches"]
-            total = data["total_quantity"]
-            details = "; ".join(
-                f"{m['name']} ({m['sku']}): {m['quantity']} units at {m['location']}"
-                for m in matches
-            )
-            return f"Total available for '{data['product_name']}': {total} units. Breakdown: {details}."
-
-        if tool_name == "list_low_stock_items":
-            items = data.get("items", [])
-            threshold = data.get("threshold", 10)
-            if not items:
-                return f"No products have fewer than {threshold} units in stock."
-            lines = [
-                f"- {item['name']} ({item['sku']}, {item['category']}): {item['quantity']} units"
-                for item in items
-            ]
-            return f"Products with fewer than {threshold} units ({len(items)} found):\n" + "\n".join(lines)
-
-        if tool_name == "get_category_summary":
-            if data.get("status") == "not_found":
-                return f"No inventory records found for category '{data.get('category', '')}'."
-            categories = data.get("categories", [])
-            products = data.get("products", [])
-            if data.get("category") and products:
-                cat_info = categories[0]
-                lines = [
-                    f"- {p['name']} ({p['sku']}): {p['quantity']} units @ ${p['unit_price']:.2f}"
-                    for p in products
-                ]
-                return (
-                    f"Category '{cat_info['category']}' has {cat_info['product_count']} products "
-                    f"({cat_info['total_units']} total units, total value ${cat_info['total_value']:,.2f}):\n"
-                    + "\n".join(lines)
-                )
-            lines = [
-                f"- {c['category']}: {c['product_count']} SKUs, {c['total_units']} units, "
-                f"${c['total_value']:,.2f} ({c['low_stock_count']} below reorder level)"
-                for c in categories
-            ]
-            return "Inventory summary by category:\n" + "\n".join(lines)
-
-        if tool_name == "get_inventory_value":
-            if data.get("status") == "not_found":
-                return f"No inventory records found for category '{data.get('category', '')}'."
-            scope = f"category '{data['category']}'" if data.get("category") else "all categories"
+    if tool_name == "get_stock_quantity":
+        if data.get("status") == "not_found" or not data.get("matches"):
             return (
-                f"Total inventory value for {scope}: ${data['total_value']:,.2f} "
-                f"across {data['total_units']} units ({data['sku_count']} SKUs)."
+                f"No product matching '{data.get('product_name', '')}' was found in the inventory database."
             )
+        matches = data["matches"]
+        total = data["total_quantity"]
+        details = "; ".join(
+            f"{m['name']} ({m['sku']}): {m['quantity']} units at {m['location']}"
+            for m in matches
+        )
+        return f"Total available for '{data['product_name']}': {total} units. Breakdown: {details}."
 
-        if tool_name == "search_product":
-            products = data.get("products", [])
-            if not products:
-                return f"No products matching '{data.get('query', '')}' were found in the inventory database."
+    if tool_name == "list_low_stock_items":
+        if data.get("status") == "not_found":
+            return f"No inventory records found for category '{data.get('category', '')}'."
+        items = data.get("items", [])
+        scope = f" in category '{data['category']}'" if data.get("category") else ""
+        threshold = data.get("threshold", 10)
+        if not items:
+            return f"No products have fewer than {threshold} units in stock{scope}."
+        lines = [
+            f"- {item['name']} ({item['sku']}, {item['category']}): {item['quantity']} units"
+            for item in items
+        ]
+        return f"Products with fewer than {threshold} units{scope} ({len(items)} found):\n" + "\n".join(lines)
+
+    if tool_name == "get_category_summary":
+        if data.get("status") == "not_found":
+            return f"No inventory records found for category '{data.get('category', '')}'."
+        categories = data.get("categories", [])
+        products = data.get("products", [])
+        if data.get("category") and products:
+            cat_info = categories[0]
             lines = [
-                f"- {p['name']} ({p['sku']}, {p['category']}): {p['quantity']} units @ ${p['unit_price']:.2f}"
+                f"- {p['name']} ({p['sku']}): {p['quantity']} units @ ${p['unit_price']:.2f}"
                 for p in products
             ]
-            return f"Found {len(products)} matching product(s):\n" + "\n".join(lines)
+            return (
+                f"Category '{cat_info['category']}' has {cat_info['product_count']} products "
+                f"({cat_info['total_units']} total units, total value ${cat_info['total_value']:,.2f}):\n"
+                + "\n".join(lines)
+            )
+        lines = [
+            f"- {c['category']}: {c['product_count']} SKUs, {c['total_units']} units, "
+            f"${c['total_value']:,.2f} ({c['low_stock_count']} below reorder level)"
+            for c in categories
+        ]
+        return "Inventory summary by category:\n" + "\n".join(lines)
 
-        return json.dumps(data, indent=2)
+    if tool_name == "get_inventory_value":
+        if data.get("status") == "not_found":
+            return f"No inventory records found for category '{data.get('category', '')}'."
+        scope = f"category '{data['category']}'" if data.get("category") else "all categories"
+        return (
+            f"Total inventory value for {scope}: ${data['total_value']:,.2f} "
+            f"across {data['total_units']} units ({data['sku_count']} SKUs)."
+        )
+
+    if tool_name == "search_product":
+        products = data.get("products", [])
+        if not products:
+            return f"No products matching '{data.get('query', '')}' were found in the inventory database."
+        lines = [
+            f"- {p['name']} ({p['sku']}, {p['category']}): {p['quantity']} units @ ${p['unit_price']:.2f}"
+            for p in products
+        ]
+        return f"Found {len(products)} matching product(s):\n" + "\n".join(lines)
+
+    return json.dumps(data, indent=2)
 
 
 class OpenAIToolCallingProvider(BaseToolCallingProvider):
