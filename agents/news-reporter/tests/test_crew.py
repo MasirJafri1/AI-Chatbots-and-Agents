@@ -38,6 +38,15 @@ class CrewCliTests(unittest.TestCase):
             inputs={"topic": "Solar power"}
         )
 
+    def test_research_output_follows_the_topic(self):
+        fake_crewai = MagicMock()
+        modules = {"crewai": fake_crewai, "agents": MagicMock(), "tools": MagicMock()}
+        with patch.dict(sys.modules, modules):
+            sys.modules.pop("tasks", None)
+            importlib.import_module("tasks")
+        expected = fake_crewai.Task.call_args_list[0].kwargs["expected_output"]
+        self.assertIn("{topic}", expected)
+
 
 if __name__ == "__main__":
     unittest.main()
