@@ -28,6 +28,13 @@ class AnalysisWorkflowCleanupTests(unittest.IsolatedAsyncioTestCase):
             step_patch.start()
             self.addCleanup(step_patch.stop)
 
+        # run_analysis() sends a final Chainlit message; keep this test offline
+        # and independent of Chainlit's request/session context.
+        self.message_patch = patch.object(app.cl, "Message")
+        self.message_class = self.message_patch.start()
+        self.message_class.return_value.send = AsyncMock()
+        self.addCleanup(self.message_patch.stop)
+
     async def test_partial_visualization_failure_cleans_files_created_before_failure(self):
         df = pd.DataFrame({"value": [1, 2, 3]})
         with tempfile.TemporaryDirectory() as directory:
