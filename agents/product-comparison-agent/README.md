@@ -3,11 +3,12 @@
 Compares two to five products using only the specifications you supply.
 
 ## How it works
-- Input: `Field: value` lines (parsed offline), or free-form text with optional Groq extraction. Extracted values that are not in your text are dropped.
+- Input: `Field: value` lines (parsed offline), or free-form text with optional Groq extraction. An extracted value is kept only if a quoted phrase from your text contains it and names that field. This is a heuristic, so check the table.
 - RAM/storage are normalized to GB (1 TB = 1000 GB) and weight to kg.
 - A field is ranked only when every product has it in the same unit. Wh is never compared with mAh, and currencies are not converted.
 - Processor and graphics are shown but not ranked (no benchmark data).
 - Score: weighted ratio to the best value over comparable fields (price and weight: lower is better).
+- Ambiguous numbers such as `€999,99` or `€1.299` are treated as unreadable.
 - Export as Markdown or JSON.
 
 ## Setup (Python 3.11)

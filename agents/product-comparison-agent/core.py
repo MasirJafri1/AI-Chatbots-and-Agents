@@ -16,6 +16,8 @@ PRIORITIES = {
     "general": {"price": 3, "battery": 2, "ram": 2, "storage": 2, "weight": 1},
 }
 MISSING = "Not provided"
+# Plain digits, 1,299 or 1,20,000. At most two decimals, so 1.299 and 1,50 are rejected as ambiguous.
+AMOUNT = r"((?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d?(?:,\d{2})*,\d{3}|\d+)(?:\.\d{1,2})?)"
 NUMBER = r"(\d+(?:\.\d+)?)"
 CURRENCIES = {"₹": "INR", "rs": "INR", "inr": "INR", "$": "USD", "usd": "USD",
               "€": "EUR", "eur": "EUR", "£": "GBP", "gbp": "GBP"}
@@ -28,8 +30,8 @@ def normalize(field, raw):
         m = re.fullmatch(NUMBER + r"\s*(gb|tb)(?:\s+(?:ssd|hdd|nvme|ram|ddr\d\w*|lpddr\d\w*))*", text)
         return (float(m[1]) * (1000 if m[2] == "tb" else 1), "GB") if m else None
     if field == "battery":
-        m = re.fullmatch(NUMBER + r"\s*(wh|mah)", text.replace(",", ""))
-        return (float(m[1]), "Wh" if m[2] == "wh" else "mAh") if m else None
+        m = re.fullmatch(AMOUNT + r"\s*(wh|mah)", text)
+        return (float(m[1].replace(",", "")), "Wh" if m[2] == "wh" else "mAh") if m else None
     if field == "weight":
         m = re.fullmatch(NUMBER + r"\s*(kg|g|lbs?)", text)
         if not m:
@@ -37,7 +39,7 @@ def normalize(field, raw):
         factor = {"kg": 1, "g": 0.001}.get(m[2], 0.45359237)
         return (round(float(m[1]) * factor, 3), "kg")
     if field == "price":
-        m = re.fullmatch(r"(₹|\$|€|£|rs\.?|inr|usd|eur|gbp)\s*(\d[\d,]*(?:\.\d+)?)", text)
+        m = re.fullmatch(r"(₹|\$|€|£|rs\.?|inr|usd|eur|gbp)\s*" + AMOUNT, text)
         if not m:
             return None
         return (float(m[2].replace(",", "")), CURRENCIES[m[1].rstrip(".")])

@@ -51,12 +51,27 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare({"a": {}}, {})
 
+    def test_ambiguous_numbers_are_unreadable(self):
+        for raw in ("€1,50", "€999,99", "€1.299"):
+            self.assertIsNone(normalize("price", raw), raw)
+        for raw in ("4,5Wh", "5.000mAh"):
+            self.assertIsNone(normalize("battery", raw), raw)
+        self.assertEqual(normalize("price", "$1,299.50"), (1299.5, "USD"))
+        self.assertEqual(normalize("battery", "5,000 mAh"), (5000, "mAh"))
+
     def test_llm_cannot_invent_values(self):
-        specs, warnings = extract("It has 16GB of memory.",
-                                  fake_client({"ram": "6GB", "price": "$999"}))
-        self.assertEqual(specs, {})
-        self.assertEqual(len(warnings), 2)
-        self.assertEqual(extract("It has 16GB of memory.", fake_client({"ram": "16GB"}))[0], {"ram": "16GB"})
+        source = "It has 16GB of memory."
+        invented = {"ram": {"value": "6GB", "quote": source}, "price": {"value": "$999", "quote": "$999"}}
+        specs, warnings = extract(source, fake_client(invented))
+        self.assertEqual((specs, len(warnings)), ({}, 2))
+        real = {"ram": {"value": "16GB", "quote": "16GB of memory"}}
+        self.assertEqual(extract(source, fake_client(real))[0], {"ram": "16GB"})
+
+    def test_llm_cannot_move_value_to_another_field(self):
+        source = "Storage: 512GB. RAM: not provided."
+        for quote in ("Storage: 512GB", source, "512GB. RAM"):
+            reply = {"ram": {"value": "512GB", "quote": quote}}
+            self.assertEqual(extract(source, fake_client(reply))[0], {}, quote)
 
     def test_exports(self):
         result = compare(samples(), PRIORITIES["general"])
