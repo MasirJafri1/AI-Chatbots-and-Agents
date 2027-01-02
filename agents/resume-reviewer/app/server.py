@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, suppress
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import FastAPI, HTTPException, Path, UploadFile
+from pymongo.errors import PyMongoError
 from rq import Callback
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -132,7 +133,21 @@ async def get_file_by_id(id: str = Path(..., description="ID of the file")):
     except InvalidId as exc:
         raise HTTPException(status_code=400, detail="Invalid file ID.") from exc
 
-    db_file = await files_collection.find_one({"_id": object_id})
+    try:
+        db_file = await files_collection.find_one({"_id": object_id})
+    except PyMongoError as exc:
+        logger.warning("Database error while fetching file %s", id, exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Database service unavailable.",
+        ) from exc
+    except Exception as exc:
+        logger.warning("Unexpected error while fetching file %s", id, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to retrieve file record.",
+        ) from exc
+
     if db_file is None:
         raise HTTPException(status_code=404, detail="File not found.")
 
