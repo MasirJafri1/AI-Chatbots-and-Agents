@@ -248,6 +248,17 @@ def _host_header(target: _ValidatedTarget) -> str:
     return host
 
 
+class _DeadlineExceeded(Exception):
+    """The overall fetch deadline passed during a network phase."""
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _DeadlineExceeded
+    return remaining
+
+
 def _open_pinned(target: _ValidatedTarget, timeout: float, ssl_context=None):
     """Connect only to a validated address, keeping TLS hostname checks.
 
@@ -255,24 +266,36 @@ def _open_pinned(target: _ValidatedTarget, timeout: float, ssl_context=None):
     never consulted again for this hop. For https the socket is wrapped
     with ``server_hostname`` set to the original hostname, which drives
     both SNI and certificate hostname verification.
+
+    ``timeout`` is one budget for the whole hop, not a fresh allowance
+    per phase or per address: connecting, the TLS handshake, sending the
+    request and reading the response headers all share it, and the
+    socket timeout is refreshed to the time left before each phase.
     """
     context = ssl_context
     if target.scheme == "https" and context is None:
         context = ssl.create_default_context()
+    deadline = time.monotonic() + timeout
     last_error = None
     for family, sockaddr in target.addresses:
         raw_socket = None
+        sock = None
+        connection = None
+        response = None
+        stop = False
         try:
             raw_socket = socket.socket(family, socket.SOCK_STREAM)
-            raw_socket.settimeout(timeout)
-            raw_socket.connect(sockaddr)
             sock = raw_socket
+            raw_socket.settimeout(_remaining(deadline))
+            raw_socket.connect(sockaddr)
             if target.scheme == "https":
+                raw_socket.settimeout(_remaining(deadline))
                 sock = context.wrap_socket(
                     raw_socket, server_hostname=target.hostname
                 )
+            sock.settimeout(_remaining(deadline))
             connection = http.client.HTTPConnection(
-                target.hostname, target.port, timeout=timeout
+                target.hostname, target.port, timeout=_remaining(deadline)
             )
             connection.sock = sock
             connection.putrequest(
@@ -286,16 +309,35 @@ def _open_pinned(target: _ValidatedTarget, timeout: float, ssl_context=None):
                 "Accept", "text/html, text/plain, application/xhtml+xml"
             )
             connection.putheader("Connection", "close")
+            sock.settimeout(_remaining(deadline))
             connection.endheaders()
+            sock.settimeout(_remaining(deadline))
             response = connection.getresponse()
+            _remaining(deadline)
             return _PinnedResponse(connection, response)
+        except _DeadlineExceeded:
+            last_error = TimeoutError("website fetch deadline exceeded")
+            stop = True
         except (OSError, ssl.SSLError, http.client.HTTPException) as error:
             last_error = error
-            if raw_socket is not None:
-                try:
-                    raw_socket.close()
-                except OSError:
-                    pass
+            stop = time.monotonic() >= deadline
+        # This address failed; close everything it opened before trying
+        # the next validated address with whatever time is left. The
+        # connection owns the socket once assigned, and a wrapped socket
+        # owns the raw one, so each layer is closed at most once.
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+        closable = connection if connection is not None else sock
+        if closable is not None:
+            try:
+                closable.close()
+            except Exception:
+                pass
+        if stop:
+            break
     raise WebsiteFetchError(
         "That website could not be reached securely."
     ) from last_error
@@ -362,6 +404,12 @@ def _read_body(response, deadline: float) -> bytes:
         if set_timeout is not None:
             set_timeout(remaining)
         chunk = read_chunk(min(65536, MAX_DOWNLOAD_BYTES + 1 - total))
+        if time.monotonic() >= deadline:
+            # Even a final chunk or EOF that only arrives after the
+            # deadline is too late to use.
+            raise WebsiteFetchError(
+                "That website could not be reached securely."
+            )
         if not chunk:
             break
         chunks.append(chunk)
@@ -390,6 +438,12 @@ def fetch_website_text(url: str, *, resolver=None, transport=None) -> str:
             raise WebsiteFetchError("That website could not be reached securely.")
         response = open_target(target, remaining)
         try:
+            if time.monotonic() >= deadline:
+                # Headers that only arrive after the deadline, however
+                # the transport produced them, are not used.
+                raise WebsiteFetchError(
+                    "That website could not be reached securely."
+                )
             if response.status in _REDIRECT_STATUSES:
                 location = ""
                 if response.headers is not None:
