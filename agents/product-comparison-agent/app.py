@@ -52,8 +52,8 @@ def main():
                 st.text(f"{'+' if label == 'advantages' else '-'} {item}")
     for note in result["notes"]:
         st.caption(note)
-    st.download_button("Download Markdown", to_markdown(result), "comparison.md")
-    st.download_button("Download JSON", to_json(result), "comparison.json")
+    st.download_button("Download Markdown", to_markdown(result), "comparison.md", on_click="ignore")
+    st.download_button("Download JSON", to_json(result), "comparison.json", on_click="ignore")
 
 
 if __name__ == "__main__":
