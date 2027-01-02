@@ -56,15 +56,22 @@ class AnalysisWorkflowCleanupTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse(created.exists())
 
-    async def test_ai_analysis_failure_cleans_visualizations_from_real_generator(self):
-        df = pd.DataFrame({"value": [1, 2, 3]})
+    async def test_ai_analysis_failure_cleans_each_visualization_from_real_generator(self):
+        # Two numeric columns, including a churn target, exercise the regular
+        # charts and the dedicated churn-correlation chart.
+        df = pd.DataFrame({
+            "value": [1, 2, 3, 4],
+            "churn": [0, 0, 1, 1],
+        })
         with tempfile.TemporaryDirectory() as directory:
-            created = Path(directory) / "chart.png"
+            created = []
 
             def save_chart(fig):
                 app.plt.close(fig)
-                created.write_bytes(b"chart")
-                return str(created)
+                path = Path(directory) / f"chart-{len(created)}.png"
+                path.write_bytes(b"chart")
+                created.append(path)
+                return str(path)
 
             analysis = AsyncMock(side_effect=["plan", RuntimeError("AI analysis failed")])
             with patch.object(app, "save_fig", side_effect=save_chart), patch.object(
@@ -73,8 +80,10 @@ class AnalysisWorkflowCleanupTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "AI analysis failed"):
                     with TemporaryFiles() as temporary_files:
                         await app.run_analysis(df, temporary_files)
+                        self.assertGreater(len(created), 1)
+                        self.assertTrue(all(path.exists() for path in created))
 
-            self.assertFalse(created.exists())
+            self.assertTrue(all(not path.exists() for path in created))
             analysis.assert_awaited()
             self.assertEqual(analysis.await_count, 2)
 
