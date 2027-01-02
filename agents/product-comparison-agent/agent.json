@@ -1,0 +1,5 @@
+{
+  "name": "Product Specification Comparison Agent",
+  "description": "Compares 2-5 products from supplied specifications according to your priorities",
+  "entrypoint": "app.py"
+}

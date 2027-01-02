@@ -1,0 +1,6 @@
+Processor: Example CPU B
+RAM: 16GB
+Storage: 512GB SSD
+Battery: 70Wh
+Weight: 1.1 kg
+Price: ₹95,000
