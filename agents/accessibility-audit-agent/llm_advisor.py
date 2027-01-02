@@ -126,6 +126,8 @@ def generate_ai_suggestions(
     send = transport or _default_transport
     try:
         response = send(url, headers, payload)
+        if not isinstance(response, dict):
+            raise ValueError("LLM response must be a JSON object.")
         choices = response.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ValueError("LLM response missing choices.")
@@ -133,7 +135,15 @@ def generate_ai_suggestions(
         valid_ids = {f.id for f in report.confirmed_findings}
         report.ai_suggestions = _extract_suggestions(str(content), valid_ids)
         report.ai_status = f"ok ({model_name})"
-    except (urllib.error.URLError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
         report.ai_suggestions = []
         report.ai_status = f"unavailable: {exc}"
     return report

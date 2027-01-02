@@ -80,11 +80,11 @@ _BUTTON_INPUT_TYPES = {"submit", "button", "reset"}
 _HEADING_TAGS = {f"h{i}": i for i in range(1, 7)}
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 _RGB_RE = re.compile(
-    r"^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([\d.]+))?\s*\)$"
+    r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d+(?:\.\d+)?|\.\d+))?\s*\)"
 )
 _STYLE_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]+)\}", re.DOTALL)
 _COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_FONT_SIZE_RE = re.compile(r"([\d.]+)\s*(px|pt|rem|em)?", re.IGNORECASE)
+_FONT_SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?|\.\d+)\s*(px|pt|rem|em)$", re.IGNORECASE)
 
 
 @dataclass
@@ -138,7 +138,29 @@ class AuditReport:
 
 
 def _truncate_snippet(element: Tag, max_len: int = 180) -> str:
-    raw = " ".join(str(element).split())
+    """Build a bounded element snippet without serializing deep subtrees."""
+    attrs: list[str] = []
+    for key, val in element.attrs.items():
+        if isinstance(val, list):
+            rendered_val = " ".join(str(item) for item in val)
+        elif val is True or val is None:
+            attrs.append(str(key))
+            continue
+        else:
+            rendered_val = str(val)
+        attrs.append(f'{key}="{rendered_val}"')
+    open_tag = f"<{element.name}{' ' + ' '.join(attrs) if attrs else ''}>"
+    if element.name in {"img", "input", "br", "hr", "meta", "link"}:
+        snippet = open_tag
+    else:
+        direct_text = " ".join(
+            str(node) for node in element.find_all(string=True, recursive=False)
+        ).strip()
+        if direct_text:
+            snippet = f"{open_tag}{direct_text}</{element.name}>"
+        else:
+            snippet = f"{open_tag}...</{element.name}>" if element.contents else f"{open_tag}</{element.name}>"
+    raw = " ".join(snippet.split())
     if len(raw) <= max_len:
         return raw
     return raw[: max_len - 3] + "..."
@@ -156,10 +178,13 @@ def _parse_color(value: str | None) -> tuple[int, int, int] | None:
         if len(h) == 3:
             h = "".join(ch * 2 for ch in h)
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-    m = _RGB_RE.match(token)
+    m = _RGB_RE.fullmatch(token)
     if m:
         r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        alpha = float(m.group(4)) if m.group(4) is not None else 1.0
+        try:
+            alpha = float(m.group(4)) if m.group(4) is not None else 1.0
+        except ValueError:
+            return None
         if alpha < 1.0:
             # Translucent color requires compositing against parent background (unsupported).
             return None
@@ -242,7 +267,13 @@ def _extract_background_color(styles: dict[str, str]) -> tuple[int, int, int] | 
         return _parse_color(styles["background-color"])
     bg = styles.get("background")
     if bg and "gradient" not in bg.lower() and "url(" not in bg.lower():
-        for token in bg.split():
+        # Match rgb()/rgba() intact before splitting whitespace-delimited shorthand tokens.
+        for fn_match in _RGB_RE.finditer(bg):
+            parsed = _parse_color(fn_match.group(0))
+            if parsed is not None:
+                return parsed
+        cleaned = _RGB_RE.sub(" ", bg)
+        for token in cleaned.split():
             parsed = _parse_color(token)
             if parsed is not None:
                 return parsed
@@ -250,12 +281,17 @@ def _extract_background_color(styles: dict[str, str]) -> tuple[int, int, int] | 
 
 
 def _is_large_text(styles: dict[str, str]) -> bool:
-    size_raw = styles.get("font-size", "")
-    m = _FONT_SIZE_RE.match(size_raw.strip())
+    size_raw = styles.get("font-size", "").strip()
+    if not size_raw:
+        return False
+    m = _FONT_SIZE_RE.fullmatch(size_raw)
     if not m:
         return False
-    val = float(m.group(1))
-    unit = (m.group(2) or "px").lower()
+    try:
+        val = float(m.group(1))
+    except ValueError:
+        return False
+    unit = m.group(2).lower()
     if unit == "pt":
         px = val * (96.0 / 72.0)
     elif unit in {"rem", "em"}:
@@ -267,27 +303,56 @@ def _is_large_text(styles: dict[str, str]) -> bool:
     return px >= 24.0 or (is_bold and px >= 18.66)
 
 
+def _visible_text(element: Tag) -> str:
+    """Collect text excluding descendants hidden via aria-hidden='true' or hidden attr."""
+    parts: list[str] = []
+    for child in element.children:
+        if isinstance(child, Tag):
+            if child.get("aria-hidden") == "true" or child.has_attr("hidden"):
+                continue
+            nested = _visible_text(child)
+            if nested:
+                parts.append(nested)
+        else:
+            chunk = str(child).strip()
+            if chunk:
+                parts.append(chunk)
+    return " ".join(parts).strip()
+
+
+def _resolve_labelledby_text(tag: Tag, id_map: dict[str, list[Tag]]) -> str:
+    labelled_by = tag.get("aria-labelledby")
+    if not isinstance(labelled_by, str) or not labelled_by.strip():
+        return ""
+    parts: list[str] = []
+    for ref_id in labelled_by.split():
+        targets = id_map.get(ref_id) or []
+        if targets:
+            txt = targets[0].get_text(" ", strip=True)
+            if txt:
+                parts.append(txt)
+    return " ".join(parts).strip()
+
+
 def _accessible_name(tag: Tag, soup: BeautifulSoup, id_map: dict[str, list[Tag]]) -> str:
     aria_label = (tag.get("aria-label") or "").strip() if isinstance(tag.get("aria-label"), str) else ""
     if aria_label:
         return aria_label
-    labelled_by = tag.get("aria-labelledby")
-    if isinstance(labelled_by, str) and labelled_by.strip():
-        parts = []
-        for ref_id in labelled_by.split():
-            targets = id_map.get(ref_id) or []
-            if targets:
-                parts.append(targets[0].get_text(" ", strip=True))
-        if " ".join(parts).strip():
-            return " ".join(parts).strip()
-    text = tag.get_text(" ", strip=True)
+    ref_text = _resolve_labelledby_text(tag, id_map)
+    if ref_text:
+        return ref_text
+    text = _visible_text(tag)
     if text:
         return text
     for img in tag.find_all("img"):
+        if img.get("aria-hidden") == "true" or img.has_attr("hidden"):
+            continue
         alt = img.get("alt")
         if isinstance(alt, str) and alt.strip():
             return alt.strip()
     for svg in tag.find_all("svg"):
+        if svg.get("aria-hidden") == "true" or svg.has_attr("hidden"):
+            continue
         if svg.get("aria-label") and str(svg.get("aria-label")).strip():
             return str(svg.get("aria-label")).strip()
         title_el = svg.find("title")
@@ -299,17 +364,17 @@ def _accessible_name(tag: Tag, soup: BeautifulSoup, id_map: dict[str, list[Tag]]
     return ""
 
 
-def _has_associated_label(control: Tag, id_map: dict[str, list[Tag]], labeled_for_ids: set[str]) -> bool:
+def _has_associated_label(control: Tag, id_map: dict[str, list[Tag]], labeled_for_map: dict[str, str]) -> bool:
     if isinstance(control.get("aria-label"), str) and control["aria-label"].strip():
         return True
-    labelled_by = control.get("aria-labelledby")
-    if isinstance(labelled_by, str) and labelled_by.strip():
-        if any(ref in id_map for ref in labelled_by.split()):
-            return True
-    el_id = control.get("id")
-    if isinstance(el_id, str) and el_id.strip() in labeled_for_ids:
+    if _resolve_labelledby_text(control, id_map):
         return True
-    if control.find_parent("label") is not None:
+    el_id = control.get("id")
+    if isinstance(el_id, str) and el_id.strip():
+        if labeled_for_map.get(el_id.strip(), "").strip():
+            return True
+    parent_label = control.find_parent("label")
+    if isinstance(parent_label, Tag) and _visible_text(parent_label):
         return True
     if isinstance(control.get("title"), str) and control["title"].strip():
         return True
@@ -424,17 +489,20 @@ def audit_html(html: str, source_name: str = "input.html") -> AuditReport:
                 )
 
     # 4. Missing form labels
-    labeled_for_ids = {
-        lbl["for"].strip()
-        for lbl in soup.find_all("label")
-        if isinstance(lbl.get("for"), str) and lbl["for"].strip()
-    }
+    labeled_for_map: dict[str, str] = {}
+    for lbl in soup.find_all("label"):
+        for_attr = lbl.get("for")
+        if isinstance(for_attr, str) and for_attr.strip():
+            key = for_attr.strip()
+            txt = _visible_text(lbl)
+            if txt:
+                labeled_for_map[key] = txt
     for control in soup.find_all(_FORM_TAGS):
         if control.name == "input":
             input_type = str(control.get("type") or "text").strip().lower()
             if input_type in _EXEMPT_INPUT_TYPES:
                 continue
-        if not _has_associated_label(control, id_map, labeled_for_ids):
+        if not _has_associated_label(control, id_map, labeled_for_map):
             add(
                 rule_id="missing-form-label",
                 severity="high",
@@ -454,7 +522,7 @@ def audit_html(html: str, source_name: str = "input.html") -> AuditReport:
         level = _HEADING_TAGS[heading.name]
         if level == 1:
             h1_elements.append(heading)
-        if not heading.get_text(" ", strip=True) and not _accessible_name(heading, soup, id_map):
+        if not _accessible_name(heading, soup, id_map):
             add(
                 rule_id="empty-heading",
                 severity="high",
@@ -493,6 +561,8 @@ def audit_html(html: str, source_name: str = "input.html") -> AuditReport:
 
     # 6. Empty buttons and links
     for btn in soup.find_all("button"):
+        if btn.has_attr("hidden") or btn.get("aria-hidden") == "true":
+            continue
         if not _accessible_name(btn, soup, id_map):
             add(
                 rule_id="empty-button",
@@ -506,16 +576,20 @@ def audit_html(html: str, source_name: str = "input.html") -> AuditReport:
                 wcag_hint="WCAG 4.1.2 (Name, Role, Value)",
             )
     for inp in soup.find_all("input"):
+        if inp.has_attr("hidden") or inp.get("aria-hidden") == "true":
+            continue
         input_type = str(inp.get("type") or "").strip().lower()
         if input_type in _BUTTON_INPUT_TYPES:
+            has_explicit_value = inp.has_attr("value")
             val = inp.get("value")
-            has_val = isinstance(val, str) and val.strip()
+            has_val = isinstance(val, str) and bool(val.strip())
+            has_default_name = input_type in {"submit", "reset"} and not has_explicit_value
             has_aria = (
-                (isinstance(inp.get("aria-label"), str) and inp["aria-label"].strip())
-                or (isinstance(inp.get("aria-labelledby"), str) and inp["aria-labelledby"].strip())
-                or (isinstance(inp.get("title"), str) and inp["title"].strip())
+                (isinstance(inp.get("aria-label"), str) and bool(inp["aria-label"].strip()))
+                or bool(_resolve_labelledby_text(inp, id_map))
+                or (isinstance(inp.get("title"), str) and bool(inp["title"].strip()))
             )
-            if not has_val and not has_aria:
+            if not has_val and not has_default_name and not has_aria:
                 add(
                     rule_id="empty-button",
                     severity="critical",
@@ -525,6 +599,10 @@ def audit_html(html: str, source_name: str = "input.html") -> AuditReport:
                     wcag_hint="WCAG 4.1.2 (Name, Role, Value)",
                 )
     for link in soup.find_all("a"):
+        if not link.has_attr("href"):
+            continue
+        if link.has_attr("hidden") or link.get("aria-hidden") == "true":
+            continue
         if not _accessible_name(link, soup, id_map):
             add(
                 rule_id="empty-link",

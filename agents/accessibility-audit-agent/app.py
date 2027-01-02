@@ -75,12 +75,17 @@ def _render_streamlit_ui() -> None:
             report = audit_html(html_text, source_name=source_name)
         except ValueError as exc:
             st.error(str(exc))
+            st.session_state.pop("last_audit_report", None)
             return
 
         if use_ai:
             with st.spinner("Requesting advisory AI suggestions..."):
                 report = generate_ai_suggestions(report)
 
+        st.session_state["last_audit_report"] = report
+
+    report = st.session_state.get("last_audit_report")
+    if report is not None:
         st.warning(report.disclaimer)
 
         counts = report.summary["by_severity"]

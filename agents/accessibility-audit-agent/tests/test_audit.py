@@ -213,6 +213,93 @@ class AccessibilityAuditorTests(unittest.TestCase):
             if out_path.exists():
                 out_path.unlink()
 
+    def test_empty_label_and_labelledby_targets_are_still_flagged(self) -> None:
+        html = """
+        <html lang="en">
+          <body>
+            <span id="empty-lbl">   </span>
+            <label for="f1">   </label>
+            <input id="f1" type="text">
+            <input id="f2" type="text" aria-labelledby="empty-lbl">
+            <input id="f3" type="text" aria-labelledby="missing-id">
+            <input type="button" aria-labelledby="empty-lbl">
+            <label><input type="checkbox"></label>
+          </body>
+        </html>
+        """
+        report = audit_html(html)
+        rules = [f.rule_id for f in report.confirmed_findings]
+        self.assertEqual(rules.count("missing-form-label"), 4)
+        self.assertEqual(rules.count("empty-button"), 1)
+
+    def test_malformed_css_percentage_font_and_spaced_rgb_background(self) -> None:
+        html = """
+        <html lang="en">
+          <body>
+            <p style="color: rgba(0, 0, 0, ..); background: #fff;">Malformed alpha</p>
+            <p style="color: #949494; background: rgb(255, 255, 255); font-size: ..px;">Malformed size</p>
+            <p style="color: #949494; background: rgb(255, 255, 255); font-size: 50%;">Percent size</p>
+          </body>
+        </html>
+        """
+        report = audit_html(html)
+        contrast_findings = [f for f in report.confirmed_findings if f.rule_id == "low-color-contrast"]
+        # Both #949494 on rgb(255, 255, 255) paragraphs fail normal-text 4.5:1 threshold.
+        self.assertEqual(len(contrast_findings), 2)
+
+    def test_hidden_buttons_default_submit_placeholder_anchor_and_aria_hidden_text(self) -> None:
+        html = """
+        <html lang="en">
+          <body>
+            <button hidden></button>
+            <button aria-hidden="true"></button>
+            <input type="submit">
+            <input type="reset">
+            <a id="section-anchor"></a>
+            <button><span aria-hidden="true">Icon</span></button>
+            <input type="submit" value="">
+            <input type="button">
+          </body>
+        </html>
+        """
+        report = audit_html(html)
+        rules = [f.rule_id for f in report.confirmed_findings]
+        self.assertEqual(rules.count("empty-button"), 3)
+        self.assertNotIn("empty-link", rules)
+
+    def test_llm_handles_non_dict_response_and_timeout_gracefully(self) -> None:
+        report = audit_html('<html lang="en"><body><button></button></body></html>')
+
+        list_resp = generate_ai_suggestions(
+            report,
+            api_key="test-key",
+            transport=lambda u, h, p: [],  # type: ignore[arg-type,return-value]
+        )
+        self.assertEqual(list_resp.ai_suggestions, [])
+        self.assertIn("unavailable", list_resp.ai_status)
+        self.assertEqual(len(list_resp.confirmed_findings), 1)
+
+        def timeout_transport(u, h, p):
+            raise TimeoutError("read timed out")
+
+        timeout_resp = generate_ai_suggestions(
+            report,
+            api_key="test-key",
+            transport=timeout_transport,
+        )
+        self.assertEqual(timeout_resp.ai_suggestions, [])
+        self.assertIn("unavailable", timeout_resp.ai_status)
+        self.assertEqual(len(timeout_resp.confirmed_findings), 1)
+
+    def test_snippet_does_not_serialize_deep_subtrees(self) -> None:
+        nested_open = "".join('<div id="dup">' for _ in range(120))
+        nested_close = "</div>" * 120
+        html = f'<html lang="en"><body>{nested_open}leaf{nested_close}</body></html>'
+        report = audit_html(html)
+        dup_findings = [f for f in report.confirmed_findings if f.rule_id == "duplicate-id"]
+        self.assertEqual(len(dup_findings), 119)
+        self.assertTrue(all(len(f.element_snippet) <= 180 for f in dup_findings))
+
 
 if __name__ == "__main__":
     unittest.main()
