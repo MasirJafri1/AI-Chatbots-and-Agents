@@ -1,0 +1,5 @@
+{
+  "name": "AI Personal Information Redaction Assistant",
+  "description": "Detects and redacts sensitive personal information locally with interactive review and export.",
+  "entrypoint": "app.py"
+}
