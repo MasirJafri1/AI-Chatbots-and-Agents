@@ -10,6 +10,7 @@ import chainlit as cl
 from PIL import Image
 import google.generativeai as genai
 from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable, DeadlineExceeded
+from temp_files import TemporaryFiles
 
 load_dotenv()
 
@@ -43,16 +44,41 @@ async def _gemini_call_with_backoff(parts, max_tokens=750, temperature=0.3, max_
     raise last_err if last_err else RuntimeError("Gemini call failed without explicit error")
 
 def save_fig(fig):
-    f = tempfile.NamedTemporaryFile(delete=False,suffix=".png")
-    fig.savefig(f.name,bbox_inches="tight",dpi=150)
-    plt.close(fig)
-    return f.name
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
+            path = temp_file.name
+        fig.savefig(path, bbox_inches="tight", dpi=150)
+        return path
+    except Exception:
+        if path is not None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                print(f"Temporary figure cleanup failed for {path}: {cleanup_error}")
+        raise
+    finally:
+        plt.close(fig)
+
 
 def save_text(text: str, suffix: str = ".md"):
-    f = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    with open(f.name, "w", encoding="utf-8") as out:
-        out.write(text)
-    return f.name
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, mode="w", encoding="utf-8") as temp_file:
+            path = temp_file.name
+            temp_file.write(text)
+        return path
+    except Exception:
+        if path is not None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                print(f"Temporary text cleanup failed for {path}: {cleanup_error}")
+        raise
 
 def df_into_string(df,max_rows=5):
     buf = io.StringIO()
@@ -89,20 +115,21 @@ async def ai_vision_analysis(img_path):
 
     for title,path in img_path:
         try:
-            img = Image.open(path)
-            await asyncio.sleep(0.8)
-            res = await _gemini_call_with_backoff(
-                [f"Explain this '{title}'", img],
-                max_tokens=300,
-                temperature=0.2,
-            )
+            with Image.open(path) as img:
+                img.load()
+                await asyncio.sleep(0.8)
+                res = await _gemini_call_with_backoff(
+                    [f"Explain this '{title}'", img],
+                    max_tokens=300,
+                    temperature=0.2,
+                )
             results.append((title, res.text if res.parts else "Blocked or Empty response."))
 
         except Exception as e:
             results.append((title,f"Error {e}"))
     return results
 
-def generate_visuals(df):
+def generate_visuals(df, temporary_files=None):
     visualizations = []
     saved_files = []
 
@@ -117,6 +144,8 @@ def generate_visuals(df):
             sns.heatmap(corr,mask=mask,cmap="coolwarm",annot=True,fmt=".2f",ax=ax)
             ax.set_title("Correlation Heatmap")
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append(("Correlation Heatmap",path))
             saved_files.append(path)
 
@@ -125,6 +154,8 @@ def generate_visuals(df):
             fig = sns.pairplot(df[numeric_cols[:5]].dropna()).fig
             fig.suptitle("Pairplot of Numeric Features",y=1.02)
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append(("Pairplot",path))
             saved_files.append(path)
 
@@ -133,6 +164,8 @@ def generate_visuals(df):
             sns.violinplot(data=df,y=col,ax=ax)
             ax.set_title(f"Violin Plot for {col}")
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append((f"Violin Plot - {col}",path))
             saved_files.append(path)
 
@@ -141,6 +174,8 @@ def generate_visuals(df):
             sns.histplot(df[col].dropna(), kde=True, ax=ax)
             ax.set_title(f"Histogram - {col}")
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append((f"Histogram - {col}", path))
             saved_files.append(path)
 
@@ -149,6 +184,8 @@ def generate_visuals(df):
             sns.boxplot(y=df[col], ax=ax)
             ax.set_title(f"Box Plot - {col}")
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append((f"Box Plot - {col}", path))
             saved_files.append(path)
 
@@ -159,6 +196,8 @@ def generate_visuals(df):
             ax.set_title(f"Countplot - {col}")
             ax.tick_params(axis='x', rotation=45)
             path = save_fig(fig)
+            if temporary_files is not None:
+                temporary_files.track(path)
             visualizations.append((f"Countplot - {col}", path))
             saved_files.append(path)
 
@@ -193,6 +232,8 @@ def generate_visuals(df):
                 ax.set_xlabel("Correlation")
                 ax.set_ylabel("Feature")
                 path = save_fig(fig)
+                if temporary_files is not None:
+                    temporary_files.track(path)
                 visualizations.append((f"Top Correlated with {churn_col}", path))
                 saved_files.append(path)
     
@@ -201,13 +242,6 @@ def generate_visuals(df):
         plt.close("all")
 
     return visualizations,saved_files
-
-async def cleanup(files):
-    for f in files:
-        try:
-            os.remove(f)
-        except:
-            pass
 
 def _chunk_text(text: str, size: int = 120):
     for i in range(0, len(text), size):
@@ -254,9 +288,10 @@ async def step_visual_insights_streaming(visualizations):
             for chunk in _chunk_text(header):
                 await msg.stream_token(chunk)
                 await asyncio.sleep(0.01)
-            img = Image.open(path)
-            await asyncio.sleep(0.8)
-            res = await _gemini_call_with_backoff([f"Explain this '{title}'", img], max_tokens=300, temperature=0.2)
+            with Image.open(path) as img:
+                img.load()
+                await asyncio.sleep(0.8)
+                res = await _gemini_call_with_backoff([f"Explain this '{title}'", img], max_tokens=300, temperature=0.2)
             text = res.text if res.parts else "Blocked or Empty response."
             for chunk in _chunk_text(text):
                 await msg.stream_token(chunk)
@@ -271,6 +306,24 @@ async def step_visual_insights_streaming(visualizations):
 @cl.step(name="Final AI Report")
 async def step_final_report(final_md: str):
     await stream_markdown("Final AI Report", final_md)
+
+async def run_analysis(df, temporary_files):
+    """Run the analysis pipeline while the caller owns temporary-file cleanup."""
+    info = df_into_string(df)
+    await step_dataset_summary(info)
+
+    plan = await ai_text_analysis("plan", info)
+    await step_ai_plan(plan)
+
+    visualizations, _ = generate_visuals(df, temporary_files=temporary_files)
+    await step_visualizations(visualizations)
+    await step_visual_insights_streaming(visualizations)
+
+    await asyncio.sleep(0.8)
+    final = await ai_text_analysis("final", info)
+    await step_final_report(final)
+    await cl.Message(content="Analysis complete.").send()
+
 
 @cl.on_chat_start
 async def start():
@@ -302,23 +355,8 @@ async def start():
         
         cl.user_session.set("df",df)
 
-        info = df_into_string(df)
-        await step_dataset_summary(info)
-
-        plan = await ai_text_analysis("plan",info)
-        await step_ai_plan(plan)
-
-        visualizations, saved_files = generate_visuals(df)
-        await step_visualizations(visualizations)
-
-        await step_visual_insights_streaming(visualizations)
-
-        await asyncio.sleep(0.8)
-        final = await ai_text_analysis("final",info)
-        await step_final_report(final)
-
-        await cl.Message(content="Analysis complete.").send()
-        await cleanup(saved_files)
+        with TemporaryFiles() as temporary_files:
+            await run_analysis(df, temporary_files)
 
     except Exception as e:
         traceback.print_exc()
