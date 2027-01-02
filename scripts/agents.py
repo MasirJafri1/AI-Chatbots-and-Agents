@@ -125,10 +125,16 @@ def diagnose(path, environ=None, python_version=None):
     python_version = sys.version.split()[0] if python_version is None else python_version
     rows = [("Python version", True, python_version)]
     try:
-        metadata(path)
+        data = metadata(path)
         rows.append(("Agent manifest", True, "agent.json"))
+        entry = (path / data["entrypoint"]).resolve()
+        valid_entry = (entry.is_relative_to(path.resolve()) and entry.is_file()
+                       and entry.suffix == ".py")
+        rows.append(("Agent entrypoint", valid_entry,
+                     "entrypoint must be an existing Python file inside the agent"))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         rows.append(("Agent manifest", False, str(exc)))
+        rows.append(("Agent entrypoint", False, "Cannot validate without a valid manifest"))
 
     for filename, label in (
         ("README.md", "Agent README"),
@@ -166,7 +172,7 @@ def doctor(slug):
     rows = diagnose(path)
     failed = False
     print(f"Environment diagnostics for {slug}:")
-    fixed_labels = {"Agent manifest", "Agent README", "Requirements file",
+    fixed_labels = {"Agent manifest", "Agent entrypoint", "Agent README", "Requirements file",
                     "Environment example", "Virtual environment"}
     for label, ok, detail in rows:
         if label == "Python version":
