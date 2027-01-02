@@ -475,3 +475,14 @@ If you find this repository helpful, please consider giving it a star! ⭐
 ---
 
 **Made By MasirJafri**
+
+
+### Check an Agent Environment
+
+Run the dependency-free diagnostic command from the repository root before starting an agent:
+
+```bash
+python scripts/agents.py doctor github-chat
+```
+
+The command reports the Python version, agent manifest and setup files, whether an agent virtual environment (`.venv` or `venv`) exists, and whether variables listed in the agent's `.env.example` are configured. Variable presence is checked in the current process environment and the agent's local `.env` file; secret values are never displayed. Missing items include suggested next steps. The command does not install packages, start services, or run models.
