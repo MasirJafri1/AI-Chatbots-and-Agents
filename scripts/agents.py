@@ -119,6 +119,18 @@ def _has_value(value):
     return bool(value)
 
 
+def _is_virtual_environment(path):
+    """Return whether path has the standard markers of a Python venv."""
+    if not path.is_dir() or not (path / "pyvenv.cfg").is_file():
+        return False
+    interpreters = (
+        path / "bin" / "python",
+        path / "bin" / "python3",
+        path / "Scripts" / "python.exe",
+    )
+    return any(interpreter.is_file() for interpreter in interpreters)
+
+
 def diagnose(path, environ=None, python_version=None):
     """Return diagnostic rows without exposing environment-variable values."""
     environ = os.environ if environ is None else environ
@@ -132,8 +144,8 @@ def diagnose(path, environ=None, python_version=None):
                        and entry.suffix == ".py")
         rows.append(("Agent entrypoint", valid_entry,
                      "entrypoint must be an existing Python file inside the agent"))
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        rows.append(("Agent manifest", False, str(exc)))
+    except (OSError, ValueError, json.JSONDecodeError):
+        rows.append(("Agent manifest", False, "Invalid or unreadable agent manifest"))
         rows.append(("Agent entrypoint", False, "Cannot validate without a valid manifest"))
 
     for filename, label in (
@@ -143,7 +155,8 @@ def diagnose(path, environ=None, python_version=None):
     ):
         rows.append((label, (path / filename).is_file(), filename))
 
-    venvs = [name for name in (".venv", "venv") if (path / name).is_dir()]
+    venvs = [name for name in (".venv", "venv")
+             if _is_virtual_environment(path / name)]
     rows.append(("Virtual environment", bool(venvs),
                  ", ".join(venvs) if venvs else "Create one with: python -m venv .venv"))
 
