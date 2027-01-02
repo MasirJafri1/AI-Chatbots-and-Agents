@@ -232,6 +232,8 @@ def generate_visuals(df, temporary_files=None):
                 ax.set_xlabel("Correlation")
                 ax.set_ylabel("Feature")
                 path = save_fig(fig)
+                if temporary_files is not None:
+                    temporary_files.track(path)
                 visualizations.append((f"Top Correlated with {churn_col}", path))
                 saved_files.append(path)
     
