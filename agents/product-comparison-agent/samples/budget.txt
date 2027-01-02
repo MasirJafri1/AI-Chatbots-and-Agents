@@ -1,0 +1,6 @@
+Processor: Example CPU C
+RAM: 8GB
+Storage: 512GB SSD
+Battery: 45Wh
+Weight: 1.7 kg
+Price: ₹48,000

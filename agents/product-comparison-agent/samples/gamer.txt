@@ -1,0 +1,7 @@
+Processor: Example CPU A
+GPU: Example GPU X
+RAM: 32GB
+Storage: 1TB SSD
+Battery: 60Wh
+Weight: 2.4 kg
+Price: ₹1,20,000
