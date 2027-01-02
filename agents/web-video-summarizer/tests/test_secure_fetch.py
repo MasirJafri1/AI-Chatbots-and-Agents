@@ -438,6 +438,32 @@ class PinnedTransportTests(unittest.TestCase):
         second_socket.settimeout.assert_any_call(1.0)
         first_socket.close.assert_called_once_with()
 
+    def test_response_timeout_survives_connection_close(self):
+        # HTTPConnection detaches its socket when the response says close.
+        # The response's file still owns the open socket until it is consumed.
+        import http.client
+        import socket
+
+        client, server = socket.socketpair()
+        try:
+            client.settimeout(5)
+            connection = http.client.HTTPConnection("example.com")
+            connection.sock = client
+            connection.request("GET", "/")
+            server.recv(4096)
+            server.sendall(
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+                b"Content-Length: 2\r\n\r\nx"
+            )
+            response = connection.getresponse()
+            with secure_fetch._PinnedResponse(connection, response, client) as pinned:
+                self.assertIsNone(connection.sock)
+                pinned.set_timeout(0.05)
+                self.assertEqual(client.gettimeout(), 0.05)
+        finally:
+            client.close()
+            server.close()
+
     def test_https_certificate_failure_is_rejected(self):
         target = secure_fetch._validate_target(
             "https://example.com/", resolver=PUBLIC
