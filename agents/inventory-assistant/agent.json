@@ -1,0 +1,5 @@
+{
+  "name": "Inventory Assistant",
+  "description": "Read-only tool-calling AI inventory assistant backed by a local SQLite dataset.",
+  "entrypoint": "app.py"
+}
