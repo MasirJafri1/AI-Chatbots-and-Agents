@@ -1,0 +1,5 @@
+{
+  "name": "Offline Voice Command Assistant",
+  "description": "Offline speech-to-text, structured intent classification, validation, clarification prompts, and simulated tool routing.",
+  "entrypoint": "app.py"
+}
