@@ -1,15 +1,23 @@
 import asyncio
 import logging
 from tempfile import SpooledTemporaryFile
+from contextlib import asynccontextmanager, suppress
 
 from bson import ObjectId
+from bson.errors import InvalidId
 from fastapi import FastAPI, HTTPException, Path, UploadFile
+from rq import Callback
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .db.collections.files import FileSchema, files_collection
+from .db.collections.files import (
+    JOB_STATUS_QUEUED,
+    JOB_STATUS_SAVING,
+    FileSchema,
+    files_collection,
+)
 from .queue.q import q
-from .queue.workers import process_file
+from .queue.workers import get_job_lease_seconds, handle_job_failure, process_file, reconcile_stale_jobs
 from .utils.file import (
     UploadValidationError, cleanup_file, get_max_upload_size, save_upload_file,
 )
@@ -88,7 +96,27 @@ class UploadRequestLimit:
             await self.app(scope, replay, send)
 
 
-app = FastAPI()
+async def _reconcile_processing_jobs():
+    while True:
+        try:
+            await reconcile_stale_jobs()
+        except Exception:
+            logger.warning("Could not reconcile expired processing jobs", exc_info=True)
+        await asyncio.sleep(min(30.0, get_job_lease_seconds() / 2))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_reconcile_processing_jobs())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(UploadRequestLimit)
 
 
@@ -99,12 +127,23 @@ def hello():
 
 @app.get("/{id}")
 async def get_file_by_id(id: str = Path(..., description="ID of the file")):
-    db_file = await files_collection.find_one({"_id": ObjectId(id)})
+    try:
+        object_id = ObjectId(id)
+    except InvalidId as exc:
+        raise HTTPException(status_code=400, detail="Invalid file ID.") from exc
+
+    db_file = await files_collection.find_one({"_id": object_id})
+    if db_file is None:
+        raise HTTPException(status_code=404, detail="File not found.")
+
     return {
         "_id": str(db_file["_id"]),
         "name": db_file["name"],
         "status": db_file["status"],
-        "result": db_file["result"] if "result" in db_file else None,
+        "stage": db_file.get("stage"),
+        "result": db_file.get("result"),
+        "error": db_file.get("error"),
+        "attempts": db_file.get("attempts", 0),
     }
 
 
@@ -118,14 +157,24 @@ async def upload_file(file: UploadFile):
     record_id = ObjectId()
     try:
         db_files = await files_collection.insert_one(
-            document={"_id": record_id, **FileSchema(name=display_name, status="saving")}
+            document={
+                "_id": record_id,
+                **FileSchema(
+                    name=display_name,
+                    status=JOB_STATUS_SAVING,
+                    result=None,
+                    stage=JOB_STATUS_SAVING,
+                    error=None,
+                    attempts=0,
+                ),
+            }
         )
     except asyncio.CancelledError:
         # The insert may already have reached MongoDB even though this task
         # was cancelled before receiving its acknowledgement.
         cleanup_file(saved_path)
         try:
-            await files_collection.delete_one({"_id": record_id, "status": "saving"})
+            await files_collection.delete_one({"_id": record_id, "status": JOB_STATUS_SAVING})
         except Exception:
             logger.warning("Could not remove cancelled upload record %s", record_id, exc_info=True)
         raise
@@ -140,7 +189,13 @@ async def upload_file(file: UploadFile):
     # a committed enqueue whose acknowledgement was lost.
     job_id = f"resume-{db_files.inserted_id}"
     try:
-        q.enqueue(process_file, str(db_files.inserted_id), str(saved_path), job_id=job_id)
+        q.enqueue(
+            process_file,
+            str(db_files.inserted_id),
+            str(saved_path),
+            job_id=job_id,
+            on_failure=Callback(handle_job_failure),
+        )
     except Exception as exc:
         try:
             stored_job = q.fetch_job(job_id)
@@ -169,8 +224,8 @@ async def upload_file(file: UploadFile):
 
     try:
         await files_collection.update_one(
-            {"_id": db_files.inserted_id, "status": "saving"},
-            {"$set": {"status": "queued"}},
+            {"_id": db_files.inserted_id, "status": JOB_STATUS_SAVING},
+            {"$set": {"status": JOB_STATUS_QUEUED, "stage": JOB_STATUS_QUEUED}},
         )
     except Exception:
         logger.warning(

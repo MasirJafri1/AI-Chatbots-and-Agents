@@ -70,10 +70,10 @@ The Resume Reviewer Agent is a scalable microservice that analyzes PDF resumes a
 1. **Upload** → Client uploads PDF resume via `/upload` endpoint
 2. **Save** → File saved to disk, job record created in MongoDB with status `saving`
 3. **Queue** → Job enqueued to Redis Queue, status updated to `queued`
-4. **Process** → Worker picks up job, status updated to `processing`
-5. **Convert** → PDF converted to images, status updated to `converting to images`
-6. **Analyze** → Gemini 2.5 Flash analyzes the resume image
-7. **Complete** → Result saved to MongoDB, status updated to `processed`
+4. **Process** → Worker picks up job, status updated to `processing` with a unique per-execution claim token and stage tracking. The API periodically marks expired processing leases failed, even if RQ never redelivers the job. A reclaimed worker cannot overwrite the newer worker’s status or result.
+5. **Convert** → PDF converted to images
+6. **Analyze** → Gemini 2.5 Flash analyzes the resume image (with bounded retries for transient AI errors)
+7. **Complete / Fail** → Result saved to MongoDB with status `completed`, or sanitized error saved with status `failed`
 
 ---
 
@@ -209,8 +209,11 @@ GET /{id}
 {
   "_id": "507f1f77bcf86cd799439011",
   "name": "resume.pdf",
-  "status": "processed",
-  "result": "Your resume presents a strong foundation with clear organization and relevant experience in software development. The layout is clean and professional, making it easy for recruiters to quickly scan your qualifications...\n\nHowever, there are several areas that could benefit from improvement. The bullet points under your work experience could be more impactful by quantifying achievements...\n\nTo enhance your resume's effectiveness, consider adding specific metrics and numbers to demonstrate impact. Incorporate relevant keywords from job descriptions to improve ATS compatibility..."
+  "status": "completed",
+  "stage": "completed",
+  "result": "Your resume presents a strong foundation with clear organization and relevant experience in software development. The layout is clean and professional, making it easy for recruiters to quickly scan your qualifications...\n\nHowever, there are several areas that could benefit from improvement. The bullet points under your work experience could be more impactful by quantifying achievements...\n\nTo enhance your resume's effectiveness, consider adding specific metrics and numbers to demonstrate impact. Incorporate relevant keywords from job descriptions to improve ATS compatibility...",
+  "error": null,
+  "attempts": 1
 }
 ```
 
@@ -219,10 +222,9 @@ GET /{id}
 |--------|-------------|
 | `saving` | File is being saved to disk |
 | `queued` | Job is queued for processing |
-| `processing` | Worker has picked up the job |
-| `converting to images` | PDF is being converted to images |
-| `converting to images success` | Conversion completed |
-| `processed` | Review complete, result available |
+| `processing` | Worker has picked up the job (see `stage` for `converting_to_images`, `analyzing`, `retrying_ai`) |
+| `completed` | Review complete, result available |
+| `failed` | Processing failed; `error` contains a sanitized message |
 
 ---
 
