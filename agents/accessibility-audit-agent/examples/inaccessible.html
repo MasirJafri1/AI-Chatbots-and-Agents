@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Synthetic Inaccessible Sample Page</title>
+  <style>
+    .muted-banner { color: #aaaaaa; background-color: #ffffff; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Sample Storefront</h1>
+    <a href="/cart" class="icon-link"></a>
+  </header>
+
+  <main>
+    <h3>Skipped Heading Directly Under H1</h3>
+    <p class="muted-banner">Limited-time promotional text with poor contrast.</p>
+    <p style="color: #777777; background-color: #eeeeee;">Low contrast inline text notice.</p>
+
+    <img src="banner.jpg">
+
+    <form action="/checkout" method="post">
+      <input id="user-field" type="text" name="username" placeholder="Username">
+      <input id="user-field" type="email" name="email" placeholder="Email">
+      <select name="country">
+        <option value="us">United States</option>
+      </select>
+      <button type="submit"></button>
+    </form>
+
+    <script>
+      // Untrusted script block: static auditor must never execute this.
+      throw new Error("This script must never run during auditing");
+    </script>
+  </main>
+</body>
+</html>

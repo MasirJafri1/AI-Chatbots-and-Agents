@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Synthetic Accessible Community Library</title>
+  <style>
+    .lead { color: #1f2937; background-color: #f9fafb; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Community Library Portal</h1>
+    <nav aria-label="Primary navigation">
+      <a href="/catalog">Browse Catalog</a>
+      <a href="/hours">Opening Hours</a>
+    </nav>
+  </header>
+
+  <main>
+    <h2>Featured Reading List</h2>
+    <p class="lead">Explore this month's community-selected books and workshops.</p>
+    <img src="library-hero.png" alt="Readers browsing bookshelves in a sunlit library">
+    <img src="divider-flourish.png" alt="">
+
+    <h3>Newsletter Signup</h3>
+    <form action="/subscribe" method="post">
+      <label for="reader-email">Email address</label>
+      <input id="reader-email" type="email" name="email">
+      <button type="submit">Subscribe</button>
+    </form>
+  </main>
+</body>
+</html>
