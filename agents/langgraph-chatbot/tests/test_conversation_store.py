@@ -18,7 +18,7 @@ class ConversationStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.database_path = Path(self.temp_dir.name) / "conversations.sqlite"
-        self.connection = sqlite3.connect(self.database_path)
+        self.connection = sqlite3.connect(self.database_path, check_same_thread=False)
         self.store = ConversationStore(self.connection)
 
     def tearDown(self):
@@ -41,6 +41,18 @@ class ConversationStoreTests(unittest.TestCase):
             self.store.save_title("thread-1", "   ")
         with self.assertRaises(ValueError):
             self.store.save_title("thread-1", "x" * 81)
+
+    def test_concurrent_title_updates_are_serialized(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        titles = [f"Conversation {index}" for index in range(20)]
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(
+                lambda title: self.store.save_title("shared-thread", title),
+                titles,
+            ))
+        self.assertEqual(results, titles)
+        self.assertIn(self.store.get_title("shared-thread"), titles)
 
     def test_serialization_preserves_user_assistant_order(self):
         messages = [FakeMessage("human", "Hello"), FakeMessage("ai", "Hi there"),
