@@ -55,6 +55,8 @@ From the agent directory after activating its own environment:
 python ../../scripts/run_agent_tests.py
 ```
 
+See the [beginner-friendly offline testing guide](docs/testing.md) for test placement, `unittest`, mocking external services, running the test runner, and interpreting results.
+
 Add meaningful offline tests for new logic. Mock LLMs, APIs and databases. Tests must not require private credentials, paid calls, or other agents. Test actual startup locally with your own keys when necessary; describe what you verified in the PR. Static checks are not proof that an LLM service works. New agents and changes to existing agent runtime code must include runnable offline tests. The unchanged sample test from the scaffold is not accepted. Include realistic synthetic input/output evidence and note any live-provider checks you could not perform. Never use real personal data in a demo.
 
 ## 5. Submit
