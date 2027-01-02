@@ -70,7 +70,7 @@ The Resume Reviewer Agent is a scalable microservice that analyzes PDF resumes a
 1. **Upload** → Client uploads PDF resume via `/upload` endpoint
 2. **Save** → File saved to disk, job record created in MongoDB with status `saving`
 3. **Queue** → Job enqueued to Redis Queue, status updated to `queued`
-4. **Process** → Worker picks up job, status updated to `processing` (with `stage` tracking `converting_to_images` and `analyzing`)
+4. **Process** → Worker picks up job, status updated to `processing` with a unique per-execution claim token and stage tracking. The API periodically marks expired processing leases failed, even if RQ never redelivers the job. A reclaimed worker cannot overwrite the newer worker’s status or result.
 5. **Convert** → PDF converted to images
 6. **Analyze** → Gemini 2.5 Flash analyzes the resume image (with bounded retries for transient AI errors)
 7. **Complete / Fail** → Result saved to MongoDB with status `completed`, or sanitized error saved with status `failed`

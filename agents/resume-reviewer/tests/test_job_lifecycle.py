@@ -88,6 +88,14 @@ class InMemoryFilesCollection:
                 return SimpleNamespace(matched_count=1, modified_count=1)
         return SimpleNamespace(matched_count=0, modified_count=0)
 
+    async def update_many(self, query: dict, update: dict):
+        count = 0
+        for doc in self.docs.values():
+            if _matches_filter(doc, query):
+                doc.update(update.get("$set", {}))
+                count += 1
+        return SimpleNamespace(matched_count=count, modified_count=count)
+
     async def delete_one(self, query: dict):
         for doc_id, doc in list(self.docs.items()):
             if _matches_filter(doc, query):
@@ -465,6 +473,7 @@ class JobLifecycleIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rq_failure_callback_marks_processing_job_failed(self):
         job_id = await self._seed_job(JOB_STATUS_PROCESSING, attempts=1)
+        self.collection.docs[job_id]["processing_started_at"] = datetime.now(timezone.utc) - timedelta(seconds=600)
         fake_job = SimpleNamespace(args=(str(job_id), "/tmp/resume.pdf"))
 
         with patch.object(workers, "files_collection", self.collection):
@@ -480,3 +489,48 @@ class JobLifecycleIntegrationTests(unittest.IsolatedAsyncioTestCase):
         doc = self.collection.docs[job_id]
         self.assertEqual(doc["status"], JOB_STATUS_FAILED)
         self.assertEqual(doc["stage"], "failed")
+
+    async def test_reconciler_fails_only_expired_leases(self):
+        stale = await self._seed_job(JOB_STATUS_PROCESSING, attempts=1)
+        fresh = await self._seed_job(JOB_STATUS_PROCESSING, attempts=1)
+        self.collection.docs[stale]["processing_started_at"] = datetime.now(timezone.utc) - timedelta(seconds=600)
+        self.collection.docs[fresh]["processing_started_at"] = datetime.now(timezone.utc)
+        with patch.object(workers, "files_collection", self.collection):
+            await workers.reconcile_stale_jobs()
+            workers.handle_job_failure(SimpleNamespace(args=(str(fresh),)), None, RuntimeError, RuntimeError(), None)
+            await asyncio.sleep(0)
+        self.assertEqual(self.collection.docs[stale]["status"], JOB_STATUS_FAILED)
+        self.assertEqual(self.collection.docs[fresh]["status"], JOB_STATUS_PROCESSING)
+
+    async def test_reclaimed_worker_cannot_complete_or_retry_new_claim(self):
+        for provider_fails in (False, True):
+            with self.subTest(provider_fails=provider_fails):
+                job_id = await self._seed_job(JOB_STATUS_QUEUED)
+                pdf_path = self._create_pdf_file()
+                ai_client = MagicMock()
+
+                def reclaim(**kwargs):
+                    doc = self.collection.docs[job_id]
+                    self.assertTrue(doc["claim_token"])
+                    doc.update(claim_token="new-worker", stage="new-stage", attempts=2)
+                    if provider_fails:
+                        raise TimeoutError()
+                    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="stale result"))])
+
+                ai_client.chat.completions.create.side_effect = reclaim
+                with (
+                    patch.object(workers, "files_collection", self.collection),
+                    patch.object(workers, "convert_from_path", return_value=[Image.new("RGB", (10, 10))]),
+                    patch.object(workers, "get_openai_client", return_value=ai_client),
+                ):
+                    await workers.process_file(str(job_id), str(pdf_path))
+                    await workers._mark_failed(job_id, "old-worker", "stale failure")
+                    with self.assertRaises(workers._LostClaim):
+                        await workers._update_stage(job_id, "old-worker", "stale-stage")
+                doc = self.collection.docs[job_id]
+                self.assertEqual(doc["status"], JOB_STATUS_PROCESSING)
+                self.assertEqual(doc["stage"], "new-stage")
+                self.assertEqual(doc["attempts"], 2)
+                self.assertIsNone(doc["result"])
+                self.assertIsNone(doc["error"])
+                self.assertEqual(ai_client.chat.completions.create.call_count, 1)

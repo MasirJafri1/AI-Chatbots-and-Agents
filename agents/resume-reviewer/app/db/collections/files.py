@@ -69,6 +69,7 @@ class FileSchema(TypedDict):
     error: NotRequired[Optional[str]]
     attempts: NotRequired[int]
     processing_started_at: NotRequired[Optional[datetime]]
+    claim_token: NotRequired[str]
 
 
 COLLECTION_NAME = "files"

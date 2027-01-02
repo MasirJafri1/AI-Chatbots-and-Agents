@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from pathlib import Path
+from uuid import uuid4
 
 from bson import ObjectId
 from openai import (
@@ -29,7 +30,6 @@ from ..db.collections.files import (
     JOB_STATUS_PROCESSING,
     JOB_STATUS_QUEUED,
     JOB_STATUS_SAVING,
-    allowed_source_statuses,
     files_collection,
 )
 from ..utils.file import get_upload_dir
@@ -46,6 +46,10 @@ MAX_ERROR_MESSAGE_LENGTH = 240
 _URL_RE = re.compile(r"https?://\S+")
 _TOKEN_RE = re.compile(r"(?:sk-[A-Za-z0-9_-]+|Bearer\s+\S+)", re.IGNORECASE)
 _PATH_RE = re.compile(r"(?:/[A-Za-z0-9_.-]+){2,}")
+
+
+class _LostClaim(Exception):
+    """Another worker or the reconciler owns the job now."""
 
 
 class _PermanentJobError(Exception):
@@ -177,30 +181,47 @@ def encode_image(image_path):
         return base64.b64encode(image_file.read()).decode("utf-8")
 
 
-async def _update_stage(object_id: ObjectId, stage: str) -> None:
-    await files_collection.update_one(
-        {"_id": object_id, "status": JOB_STATUS_PROCESSING},
+def _claim_filter(object_id: ObjectId, claim_token: str) -> dict:
+    return {"_id": object_id, "status": JOB_STATUS_PROCESSING, "claim_token": claim_token}
+
+
+async def _update_stage(object_id: ObjectId, claim_token: str, stage: str) -> None:
+    result = await files_collection.update_one(
+        _claim_filter(object_id, claim_token),
         {"$set": {"stage": stage, "processing_started_at": datetime.now(timezone.utc)}},
     )
+    if getattr(result, "matched_count", 0) == 0:
+        raise _LostClaim()
 
 
-async def _mark_failed(object_id: ObjectId, message: str) -> None:
+async def _mark_failed(object_id: ObjectId, claim_token: str, message: str) -> None:
     await files_collection.update_one(
-        {
-            "_id": object_id,
-            "status": {"$in": allowed_source_statuses(JOB_STATUS_FAILED)},
-        },
-        {
-            "$set": {
-                "status": JOB_STATUS_FAILED,
-                "stage": "failed",
-                "error": sanitize_error_message(message),
-            }
-        },
+        _claim_filter(object_id, claim_token),
+        {"$set": {
+            "status": JOB_STATUS_FAILED,
+            "stage": "failed",
+            "error": sanitize_error_message(message),
+        }},
     )
 
 
-def _convert_pdf_to_images(object_id: ObjectId, file_path: str) -> list[Path]:
+async def reconcile_stale_jobs(object_id: ObjectId | None = None) -> None:
+    """Fail expired processing leases even if RQ never redelivers the job."""
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=get_job_lease_seconds())
+    query = {"status": JOB_STATUS_PROCESSING, "processing_started_at": {"$lte": cutoff}}
+    if object_id is not None:
+        query["_id"] = object_id
+    await files_collection.update_many(
+        query,
+        {"$set": {
+            "status": JOB_STATUS_FAILED,
+            "stage": "failed",
+            "error": "Processing lease expired. Please upload the resume again.",
+        }},
+    )
+
+
+def _convert_pdf_to_images(object_id: ObjectId, file_path: str, claim_token: str) -> list[Path]:
     pdf_path = Path(file_path)
     if not pdf_path.is_file():
         raise _PermanentJobError("Resume PDF file could not be found.")
@@ -215,7 +236,7 @@ def _convert_pdf_to_images(object_id: ObjectId, file_path: str) -> list[Path]:
         raise _PermanentJobError("Resume PDF contains no pages.")
 
     images: list[Path] = []
-    image_dir = get_upload_dir() / "images" / str(object_id)
+    image_dir = get_upload_dir() / "images" / str(object_id) / claim_token
     try:
         image_dir.mkdir(parents=True, exist_ok=True)
         for i, page in enumerate(pages):
@@ -243,6 +264,7 @@ def _extract_review_content(result) -> str:
 async def _request_ai_review_with_retries(
     *,
     object_id: ObjectId,
+    claim_token: str,
     client: OpenAI,
     images_base64: list[str],
     max_attempts: int,
@@ -291,6 +313,7 @@ async def _request_ai_review_with_retries(
 
     attempt_budget = max(1, remaining_attempts if remaining_attempts is not None else max_attempts)
     for attempt in range(1, attempt_budget + 1):
+        await _update_stage(object_id, claim_token, "analyzing")
         try:
             result = client.chat.completions.create(
                 model="google/gemini-2.5-flash",
@@ -320,8 +343,8 @@ async def _request_ai_review_with_retries(
                         attempt_budget,
                         object_id,
                     )
-                    await files_collection.update_one(
-                        {"_id": object_id, "status": JOB_STATUS_PROCESSING},
+                    updated = await files_collection.update_one(
+                        _claim_filter(object_id, claim_token),
                         {
                             "$set": {
                                 "stage": "retrying_ai",
@@ -330,6 +353,8 @@ async def _request_ai_review_with_retries(
                             "$inc": {"attempts": 1},
                         },
                     )
+                    if getattr(updated, "matched_count", 0) == 0:
+                        raise _LostClaim()
                     if backoff_seconds > 0:
                         await asyncio.sleep(backoff_seconds * attempt)
                     continue
@@ -363,14 +388,10 @@ def handle_job_failure(job, connection, exc_type, exc_value, traceback) -> None:
         return
 
     object_id = ObjectId(raw_id)
-    message = (
-        sanitize_error_message(exc_value)
-        if exc_value is not None
-        else "Job failed due to unexpected worker termination."
-    )
-
+    # A callback has no trustworthy per-execution token. It may only
+    # reconcile an expired lease, never fail a freshly reclaimed job.
     async def _fail():
-        await _mark_failed(object_id, message)
+        await reconcile_stale_jobs(object_id)
 
     try:
         asyncio.get_running_loop()
@@ -390,6 +411,7 @@ async def process_file(id: str, file_path: str):
     backoff_seconds = get_retry_backoff_seconds()
     now = datetime.now(timezone.utc)
     stale_before = now - timedelta(seconds=get_job_lease_seconds())
+    claim_token = uuid4().hex
 
     try:
         claim_result = await files_collection.update_one(
@@ -419,6 +441,7 @@ async def process_file(id: str, file_path: str):
                     "stage": "converting_to_images",
                     "error": None,
                     "processing_started_at": now,
+                    "claim_token": claim_token,
                 },
                 "$inc": {"attempts": 1},
             },
@@ -447,19 +470,19 @@ async def process_file(id: str, file_path: str):
             logger.info("Skipping job %s; already claimed, terminal, or exhausted", id)
             return
 
-        find_one_result = files_collection.find_one({"_id": object_id})
+        find_one_result = files_collection.find_one(_claim_filter(object_id, claim_token))
         claimed_doc = (
             await find_one_result
             if inspect.isawaitable(find_one_result)
             else find_one_result
         )
-        current_attempts = (
-            claimed_doc.get("attempts", 1) if isinstance(claimed_doc, dict) else 1
-        )
+        if claimed_doc is None:
+            raise _LostClaim()
+        current_attempts = claimed_doc.get("attempts", 1)
         remaining_attempts = max(1, max_attempts - current_attempts + 1)
 
-        images = _convert_pdf_to_images(object_id, file_path)
-        await _update_stage(object_id, "analyzing")
+        images = _convert_pdf_to_images(object_id, file_path, claim_token)
+        await _update_stage(object_id, claim_token, "analyzing")
 
         try:
             images_base64 = [encode_image(img) for img in images]
@@ -475,6 +498,7 @@ async def process_file(id: str, file_path: str):
 
         review_text = await _request_ai_review_with_retries(
             object_id=object_id,
+            claim_token=claim_token,
             client=client,
             images_base64=images_base64,
             max_attempts=max_attempts,
@@ -483,10 +507,7 @@ async def process_file(id: str, file_path: str):
         )
 
         await files_collection.update_one(
-            {
-                "_id": object_id,
-                "status": {"$in": allowed_source_statuses(JOB_STATUS_COMPLETED)},
-            },
+            _claim_filter(object_id, claim_token),
             {
                 "$set": {
                     "status": JOB_STATUS_COMPLETED,
@@ -496,12 +517,14 @@ async def process_file(id: str, file_path: str):
                 }
             },
         )
+    except _LostClaim:
+        logger.info("Stopped processing job %s after losing its claim", id)
     except _PermanentJobError as exc:
-        await _mark_failed(object_id, exc.user_message)
+        await _mark_failed(object_id, claim_token, exc.user_message)
     except asyncio.CancelledError:
-        await _mark_failed(object_id, "Processing was cancelled.")
+        await _mark_failed(object_id, claim_token, "Processing was cancelled.")
         raise
     except Exception as exc:
         logger.exception("Unexpected error processing job %s", id)
-        await _mark_failed(object_id, sanitize_error_message(exc))
+        await _mark_failed(object_id, claim_token, sanitize_error_message(exc))
 

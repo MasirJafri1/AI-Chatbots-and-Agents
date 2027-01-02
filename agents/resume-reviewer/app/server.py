@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from tempfile import SpooledTemporaryFile
+from contextlib import asynccontextmanager, suppress
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -16,7 +17,7 @@ from .db.collections.files import (
     files_collection,
 )
 from .queue.q import q
-from .queue.workers import handle_job_failure, process_file
+from .queue.workers import get_job_lease_seconds, handle_job_failure, process_file, reconcile_stale_jobs
 from .utils.file import (
     UploadValidationError, cleanup_file, get_max_upload_size, save_upload_file,
 )
@@ -95,7 +96,27 @@ class UploadRequestLimit:
             await self.app(scope, replay, send)
 
 
-app = FastAPI()
+async def _reconcile_processing_jobs():
+    while True:
+        try:
+            await reconcile_stale_jobs()
+        except Exception:
+            logger.warning("Could not reconcile expired processing jobs", exc_info=True)
+        await asyncio.sleep(min(30.0, get_job_lease_seconds() / 2))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_reconcile_processing_jobs())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(UploadRequestLimit)
 
 

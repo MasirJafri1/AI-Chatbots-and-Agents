@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 from bson import ObjectId
@@ -527,9 +528,10 @@ class BoundedStreamingUnitTests(unittest.IsolatedAsyncioTestCase):
         pdf_path = self.upload_dir / "resume.pdf"
         pdf_path.write_bytes(SYNTHETIC_PDF)
         collection = MagicMock()
-        collection.update_one = AsyncMock()
+        collection.update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1, modified_count=1))
+        collection.find_one = AsyncMock(return_value={"attempts": 1})
         client = MagicMock()
-        client.chat.completions.create.return_value.choices[0].message.content = "Synthetic review"
+        client.chat.completions.create.return_value.choices = [SimpleNamespace(message=SimpleNamespace(content="Synthetic review"))]
         with (
             patch.dict(os.environ, {"UPLOAD_DIR": str(self.upload_dir)}),
             patch.object(workers, "files_collection", collection),
@@ -537,5 +539,5 @@ class BoundedStreamingUnitTests(unittest.IsolatedAsyncioTestCase):
             patch.object(workers, "get_openai_client", return_value=client),
         ):
             await workers.process_file(file_id, str(pdf_path))
-        self.assertTrue((self.upload_dir / "images" / file_id / "image-0.jpg").is_file())
+        self.assertEqual(len(list((self.upload_dir / "images" / file_id).glob("*/image-0.jpg"))), 1)
         client.chat.completions.create.assert_called_once()
